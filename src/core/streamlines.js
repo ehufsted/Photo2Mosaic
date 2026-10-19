@@ -80,6 +80,59 @@ export function blendedField(S, o) {
 }
 
 /**
+ * The field's unit tangent at (x, y) mm: bilinear on the doubled-angle vector,
+ * then halved back to an angle (either sign; the caller's sign rule picks one).
+ */
+export function fieldTangent(F, k) {
+  const { w, h, cx, cy } = F;
+  return (x, y) => {
+    const fx = Math.min(w - 1, Math.max(0, x * k - 0.5)), fy = Math.min(h - 1, Math.max(0, y * k - 0.5));
+    const ix = Math.min(w - 2, Math.floor(fx)), iy = Math.min(h - 2, Math.floor(fy));
+    const tx = fx - ix, ty = fy - iy;
+    const i00 = Math.max(0, iy) * w + Math.max(0, ix), i10 = i00 + (w > 1 ? 1 : 0), i01 = i00 + (h > 1 ? w : 0), i11 = i01 + (w > 1 ? 1 : 0);
+    const dx = cx[i00] * (1 - tx) * (1 - ty) + cx[i10] * tx * (1 - ty) + cx[i01] * (1 - tx) * ty + cx[i11] * tx * ty;
+    const dy = cy[i00] * (1 - tx) * (1 - ty) + cy[i10] * tx * (1 - ty) + cy[i01] * (1 - tx) * ty + cy[i11] * tx * ty;
+    const th = 0.5 * Math.atan2(dy, dx);
+    return [Math.cos(th), Math.sin(th)];
+  };
+}
+
+/**
+ * A streamline through (sx, sy) with no proximity stops: RK2 both ways, until
+ * the box edge, maxLen, or the line approaching its own past or its other half
+ * within `selfR` (the same guards as traceStreamlines). Points as [x, y], mm.
+ */
+export function freeLine(tangentAt, sx, sy, o) {
+  const { step, box, maxLen, selfR } = o;
+  const inside = (x, y) => x >= box[0] && y >= box[1] && x <= box[2] && y <= box[3];
+  const skip = Math.ceil((2 * selfR) / step), stride = Math.max(1, Math.floor(selfR / (2 * step)));
+  const half = (dir, other) => {
+    const pts = [];
+    let x = sx, y = sy, px = null, py = null, len = 0;
+    for (;;) {
+      let [ux, uy] = tangentAt(x, y);
+      if (px !== null && ux * px + uy * py < 0) { ux = -ux; uy = -uy; }
+      if (px === null) { ux *= dir; uy *= dir; }
+      let [mx, my] = tangentAt(x + ux * step * 0.5, y + uy * step * 0.5);
+      if (mx * ux + my * uy < 0) { mx = -mx; my = -my; }
+      const nx = x + mx * step, ny = y + my * step;
+      if (!inside(nx, ny)) break;
+      let hit = false;
+      for (let i = 0; i < pts.length - skip && !hit; i += stride) hit = (pts[i][0] - nx) ** 2 + (pts[i][1] - ny) ** 2 < selfR * selfR;
+      if (other) for (let i = skip; i < other.length && !hit; i += stride) hit = (other[i][0] - nx) ** 2 + (other[i][1] - ny) ** 2 < selfR * selfR;
+      if (hit) break;
+      pts.push([nx, ny]);
+      px = mx; py = my; x = nx; y = ny;
+      if ((len += step) > maxLen) break;
+    }
+    return pts;
+  };
+  if (!inside(sx, sy)) return [];
+  const back = half(-1, null), fwd = half(1, back);
+  return back.reverse().concat([[sx, sy]], fwd);
+}
+
+/**
  * @param {object} F   blendedField's result
  * @param {object} o
  * @param {number} o.k        px per mm of F
@@ -96,16 +149,7 @@ export function traceStreamlines(F, o) {
   const step = dSep / 10;
   const maxLen = 2 * Math.hypot(box[2] - box[0], box[3] - box[1]);
 
-  const tangentAt = (x, y) => {
-    const fx = Math.min(w - 1, Math.max(0, x * k - 0.5)), fy = Math.min(h - 1, Math.max(0, y * k - 0.5));
-    const ix = Math.min(w - 2, Math.floor(fx)), iy = Math.min(h - 2, Math.floor(fy));
-    const tx = fx - ix, ty = fy - iy;
-    const i00 = Math.max(0, iy) * w + Math.max(0, ix), i10 = i00 + (w > 1 ? 1 : 0), i01 = i00 + (h > 1 ? w : 0), i11 = i01 + (w > 1 ? 1 : 0);
-    const dx = cx[i00] * (1 - tx) * (1 - ty) + cx[i10] * tx * (1 - ty) + cx[i01] * (1 - tx) * ty + cx[i11] * tx * ty;
-    const dy = cy[i00] * (1 - tx) * (1 - ty) + cy[i10] * tx * (1 - ty) + cy[i01] * (1 - tx) * ty + cy[i11] * tx * ty;
-    const th = 0.5 * Math.atan2(dy, dx);
-    return [Math.cos(th), Math.sin(th)];
-  };
+  const tangentAt = fieldTangent(F, k);
   const insideAt = (x, y) => x >= box[0] && y >= box[1] && x <= box[2] && y <= box[3];
   const index = makeIndex(box, Math.max(dTest, dSep / 4));
 

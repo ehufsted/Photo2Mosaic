@@ -25,6 +25,7 @@
 //   vignette backdrop, 15 mm dot on 600 mm: 1% or less (old: 96%)
 
 import { blendedField, traceStreamlines } from '../core/streamlines.js';
+import { relaxLines } from '../core/relax.js';
 import { tilesFromCourses } from '../core/courses.js';
 import { lenText } from '../core/units.js';
 import { DITHER } from './lattice.js';
@@ -62,7 +63,15 @@ export default {
     const inR = size / 2;
     const box = [s.edge + inR, s.edge + inR, W - s.edge - inR, H - s.edge - inR];
     const dTest = (params.dTest ?? D_TEST) * P;
-    const { lines, premature } = traceStreamlines(F, { k, dSep: P, dTest, minLen: (params.shortest ?? 3) * P, box });
+    const traced = traceStreamlines(F, { k, dSep: P, dTest, minLen: (params.shortest ?? 3) * P, box });
+    const { premature } = traced;
+    let lines = traced.lines;
+    const relaxNote = [];
+    if (params.relax) {
+      const r = relaxLines(lines, F, { k, P, dTest, box });
+      lines = r.lines;
+      relaxNote.push(`relaxed: ${r.inserted} lines added, ${r.refit} refitted, ${r.shifted} shifted (cover score ${r.before.toFixed(3)} → ${r.after.toFixed(3)})`);
+    }
     const courses = lines.map((pts, i) => ({ pts, closed: false, priority: i }));
     const dirAt = (x, y) => {
       const i = Math.min(F.h - 1, Math.max(0, Math.floor(y * k))) * F.w + Math.min(F.w - 1, Math.max(0, Math.floor(x * k)));
@@ -72,7 +81,7 @@ export default {
       courses, shape, size, grout: g, W, H, edge: s.edge, sectionMm: s.sectionMm,
       minGap: (params.leastGap ?? 0.75) * g, fillPools: params.fill !== false, dirAt,
     });
-    lay.notes = notes.concat([`${lines.length} flow lines (${premature} ends stopped at a neighbour)`], lay.notes);
+    lay.notes = notes.concat([`${lines.length} flow lines (${premature} ends stopped at a neighbour)`], relaxNote, lay.notes);
     return lay;
   },
 };
