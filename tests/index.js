@@ -7,6 +7,7 @@ import * as polygon from './core.polygon.js';
 import * as edt from './core.edt.js';
 import * as contour from './core.contour.js';
 import * as voronoi from './core.voronoi.js';
+import * as courses from './core.courses.js';
 import * as field from './core.field.js';
 import * as color from './core.color.js';
 import * as lattice from './core.lattice.js';
@@ -26,6 +27,7 @@ export const SECTIONS = [
   ['core.contour', contour],
   ['core.voronoi', voronoi],
   ['core.field', field],
+  ['core.courses', courses],
   ['core.color', color],
   ['core.lattice', lattice],
   ['core.sample', sample],

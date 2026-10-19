@@ -107,6 +107,60 @@ export function sectionGrid(lat, S, offsetRows) {
   }
 }
 
+/**
+ * Sections for tiles placed freely (Andamento, Flow lines): no lattice to count
+ * in, so a grid over the tile centres in mm. Each tile joins the section its
+ * centre falls in, so a seam still never cuts a tile; it zig-zags along the
+ * grout. A FIT BY CONSTRUCTION: a tile reaches at most its own widest extent
+ * beyond its centre, so bands of S − that extent always fit a sheet of S, and
+ * the bands are shared evenly over the spread of centres (no sliver at the end).
+ * @param {Array<{cx, cy, kind, r?, pts?}>} tiles
+ * @param {number} S  section size, mm; 0 or less = one section
+ * @returns as sectionGrid, with nx = ny = null (no lattice columns to count)
+ */
+export function sectionsByPosition(tiles, S) {
+  const N = tiles.length;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, reach = 0;
+  const boxes = tiles.map((t) => tileBox(t));
+  tiles.forEach((t, i) => {
+    x0 = Math.min(x0, t.cx); x1 = Math.max(x1, t.cx); y0 = Math.min(y0, t.cy); y1 = Math.max(y1, t.cy);
+    const b = boxes[i];
+    reach = Math.max(reach, b.x1 - b.x0, b.y1 - b.y0);
+  });
+  const bands = (span) => {
+    if (!(S > 0)) return 1;
+    const band = Math.max(S - reach, reach / 2);
+    return Math.max(1, Math.ceil(span / band - 1e-9));
+  };
+  const C = N ? bands(x1 - x0) : 1, R = N ? bands(y1 - y0) : 1;
+  const cw = (x1 - x0) / C || 1, rh = (y1 - y0) / R || 1;
+  const col = (x) => Math.min(C - 1, Math.max(0, Math.floor((x - x0) / cw)));
+  const row = (y) => Math.min(R - 1, Math.max(0, Math.floor((y - y0) / rh)));
+  const ids = new Map();
+  const sections = [];
+  const secOf = new Int32Array(N);
+  const order = [...Array(N).keys()].sort((a, b) => row(tiles[a].cy) - row(tiles[b].cy) || col(tiles[a].cx) - col(tiles[b].cx) || a - b);
+  for (const i of order) {
+    const r = row(tiles[i].cy), c = col(tiles[i].cx), k = r * C + c;
+    if (!ids.has(k)) {
+      ids.set(k, sections.length);
+      sections.push({ label: rowLetter(r) + (c + 1), row: r, col: c });
+    }
+    secOf[i] = ids.get(k);
+  }
+  const largest = () => {
+    const bx = sections.map(() => ({ x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }));
+    for (let i = 0; i < N; i++) {
+      const b = boxes[i], s = bx[secOf[i]];
+      s.x0 = Math.min(s.x0, b.x0); s.y0 = Math.min(s.y0, b.y0); s.x1 = Math.max(s.x1, b.x1); s.y1 = Math.max(s.y1, b.y1);
+    }
+    let w = 0, h = 0;
+    for (const s of bx) { w = Math.max(w, s.x1 - s.x0); h = Math.max(h, s.y1 - s.y0); }
+    return { w, h };
+  };
+  return { secOf, sections, nx: null, ny: null, cols: C, rows: R, largest };
+}
+
 /** 0 -> A, 25 -> Z, 26 -> AA. */
 export function rowLetter(i) {
   let s = '';

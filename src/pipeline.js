@@ -28,14 +28,16 @@ import { byId } from './methods/index.js';
 /**
  * @param {{width,height,data}} rgba
  * @param {object} settings   units.DEFAULTS
- * @param {string} methodId
+ * @param {string|object} methodId  a registered method's id, or a method object
+ *   itself (the harness drives core/courses.js through one before any real
+ *   method uses it)
  * @param {object} params     the method's own
  * @param {{onProgress?:(stage:string)=>void}} opts
  */
 export function runPipeline(rgba, settings, methodId, params, opts = {}) {
   const s = { ...DEFAULTS, ...settings };
   const progress = opts.onProgress || (() => {});
-  const method = byId(methodId);
+  const method = typeof methodId === 'object' ? methodId : byId(methodId);
   const types = (s.tiles || []).map((t, i) => ({ ...t, num: i + 1 }));
   const sizes = sizesInUse(types);
   if (!sizes.length) throw new Error('no tile types in use');
@@ -121,9 +123,10 @@ export function runPipeline(rgba, settings, methodId, params, opts = {}) {
       over: overCount,
       coverage: tileArea / (geo.W * geo.H),
       assignMode: res.mode,
-      margins: lay.lattice.margins,
+      margins: lay.margins || lay.lattice.margins,
     },
   };
+  if (lay.debug) plan.debug = lay.debug;
   plan.bom = bom(plan, s);
   return plan;
 }

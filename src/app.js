@@ -642,7 +642,7 @@ function updateStats() {
   setStat('statTiles', st.tiles.toLocaleString());
   setStat('statPiece', `${L(plan.piece.W)} × ${L(plan.piece.H)} ${unitLabel()}`);
   const g = plan.sectionGrid;
-  setStat('statSections', plan.sections.length > 1 ? `${plan.sections.length} (${g.nx}×${g.ny} tiles each)` : '1');
+  setStat('statSections', plan.sections.length > 1 && g.nx ? `${plan.sections.length} (${g.nx}×${g.ny} tiles each)` : String(plan.sections.length));
   setStat('statMean', st.meanDE.toFixed(1), st.meanDE > 10 ? 'warn' : '');
   setStat('statP95', st.p95DE.toFixed(1), st.p95DE > 20 ? 'warn' : '');
   setStat('statOver', st.over.toLocaleString(), st.over ? 'bad' : '');
