@@ -91,7 +91,7 @@ export function breakdown({ lay, W, H }) {
 }
 
 /** The variants compared, as [label, params]. */
-export const VARIANTS = [['neighbour seeding', {}], ['farthest seeding', { seeding: 'farthest' }]];
+export const VARIANTS = [['as traced', {}]];
 
 export function run() {
   section('report.flowPacking', 'Where Flow lines loses density (a report). Tiles ≈ (area / P²) × line cover × along; spacing is the mean distance to the neighbouring line, and P / spacing the cover it alone would allow, so line cover below that is holes.');

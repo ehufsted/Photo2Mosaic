@@ -87,6 +87,15 @@ an orbit twice) and constant spacing. Two constants were set by measurement:
   cannot use a stretch of line nearer than a pitch to its neighbour, and at 1.0
   lines seeded a pitch away stop at once. Coverage on circles / wavy stripes:
   64-71% at 0.5, 74 / 80% at 0.95, 70 / 77% at 1.0.
+- *Seeding* stays Jobard & Lefer's: each new line is offered a spacing beside an
+  accepted one, so lines pack a pitch apart as courses are laid by hand.
+  Farthest-point seeding (Mebarki et al., new lines in the largest empty region)
+  was tried and removed: tiles as a share of a lattice's fell on circles 74 ->
+  62%, wavy 80 -> 71%, rings 76 -> 66% (sphere 65 -> 67%), because a line
+  started mid-gap needs two spacings and strands gaps of one to two. Where Flow
+  lines loses density is measured by tests/report.flowPacking.js: not divergence
+  (spacing 12.1-12.8 mm at a 12 mm pitch) but holes (19-25%), the wedges where a
+  line stops against a neighbour it meets at an angle.
 - *Flat below* gates the field by energy against the STRONGEST edge, default 1%.
   Gated against the 90th percentile (as HalftoneCuttable's steer.js does), a small
   subject on a plain backdrop left the percentile on the backdrop's faint
