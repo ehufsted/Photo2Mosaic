@@ -41,8 +41,13 @@ export const DEFAULTS = {
   units: 'mm',          // only for the lengths in notes; every number here is mm
 };
 
-/** Beyond this the worker's arrays, the SVGs and the person laying them all suffer. */
-export const MAX_TILES = 200000;
+/**
+ * The most tiles a plan may have. Beyond about 125 k the app's spread-argument
+ * calls (Math.max(...tiles)) overflowed Chrome's stack and the plan never drew;
+ * those are loops now, but 100 k is already a 3 m wall of 10 mm tiles, and the
+ * SVGs and the person laying them suffer long before the code does.
+ */
+export const MAX_TILES = 100000;
 
 /**
  * The piece's size and the image's place on it.

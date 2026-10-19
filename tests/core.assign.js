@@ -129,6 +129,11 @@ export function run() {
   const rs = assign(two, tys, { grout, groutAware: true, mode: 'nearest' });
   check('a type only goes in a cell of its own size', rs.type[0] === 0 && rs.type[1] === 1);
 
+  // a count on a size no cell has does not make the assignment stock-limited
+  const unlaid = [...types, { rgb: pal[2], sizeIdx: 1, count: 5 }];
+  const ru = assign(g.cells, unlaid, { grout, groutAware: true, mode: 'optimal', dither: 0.5, order: g.order, nbrs: g.nbrs });
+  check('a count on a size no cell has leaves the assignment unlimited (so it dithers)', ru.mode === 'nearest', `mode ${ru.mode}`);
+
   // greedy: respects stock, and dithers
   const gr = assign(big.cells, tyc, { grout, groutAware: true, mode: 'greedy', dither: 0.8, order: big.order, nbrs: big.nbrs });
   const gl = new Array(6).fill(0);

@@ -18,7 +18,7 @@ self.onmessage = (ev) => {
   } catch (err) {
     self.postMessage({
       type: 'error', jobId: msg.jobId,
-      message: String((err && err.message) || err), stack: err && err.stack,
+      message: String((err && err.message) || err), stack: err && err.stack, code: err && err.code,
     });
   }
 };

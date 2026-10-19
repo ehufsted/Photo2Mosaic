@@ -89,7 +89,12 @@ export function assign(cells, types, opts) {
 
   const type = new Int32Array(N).fill(-1);
   const over = new Uint8Array(N);
-  const limited = types.some((t) => isFinite(t.count));
+  // limits apply only through types some cell can take: a count on a size the
+  // layout never laid (a large size under Regular lattice) must not switch
+  // every cell to the non-dithering optimal mode
+  const laid = new Set();
+  for (const c of cells) laid.add(c.sizeIdx);
+  const limited = types.some((t) => isFinite(t.count) && laid.has(t.sizeIdx));
   const mode = !limited ? 'nearest' : opts.mode === 'greedy' ? 'greedy' : 'optimal';
 
   const look = (i, t) => mixes[gfIdx[i]][t];

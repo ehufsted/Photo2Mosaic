@@ -38,6 +38,7 @@ const state = {
   view: 'mosaic',
   plan: null,
   hit: null,            // spatial hash over the plan's tiles, for hover
+  alerted: false,       // the too-many-tiles alert has been shown since the last good run
   jobId: 0,
   pending: false,
 };
@@ -104,10 +105,19 @@ function onWorkerMessage(ev) {
     state.pending = false;
     setStatus(`error: ${msg.message}`, 'bad');
     console.error(msg.stack || msg.message);
+    // the tile cap gets an alert, but only once until a run succeeds again:
+    // typing a width digit by digit must not raise one per keystroke
+    if (msg.code === 'TOO_MANY_TILES' && !state.alerted) {
+      state.alerted = true;
+      window.alert(`Too many tiles for one plan.
+
+${msg.message}.`);
+    }
     return;
   }
   if (msg.type === 'done') {
     state.pending = false;
+    state.alerted = false;
     state.plan = msg.plan;
     state.hit = buildHit(msg.plan);
     setStatus(`ready · ${(msg.ms / 1000).toFixed(1)} s`);
@@ -231,7 +241,7 @@ function renderTypes() {
     const on = (sel, ev, fn) => tr.querySelector(sel).addEventListener(ev, fn);
     on('.use', 'change', (e) => { t.use = e.target.checked; tr.className = t.use ? '' : 'off'; changed(); });
     on('.hex', 'input', (e) => { t.hex = e.target.value; changed(); });
-    on('.name', 'input', (e) => { t.name = e.target.value; save(); renderBom(); });
+    on('.name', 'input', (e) => { t.name = e.target.value; changed(); });
     on('.size', 'input', (e) => { const v = parseFloat(e.target.value); if (v > 0) { t.size = toMm(v, state.units); changed(); } });
     on('.count', 'input', (e) => {
       const v = e.target.value.trim();
@@ -308,7 +318,14 @@ function bindPhoto() {
     const f = $('photoFile').files[0];
     $('photoFile').value = '';
     if (!f) return;
-    const img = await loadImage(URL.createObjectURL(f), 2000);
+    let img;
+    try {
+      img = await loadFile(f, 2000);
+    } catch (err) {
+      $('photoHex').textContent = `${err.message} (${f.name})`;
+      return;
+    }
+    $('photoHex').textContent = 'click a tile';
     const c = $('photoCanvas');
     c.width = img.width; c.height = img.height;
     c.getContext('2d').putImageData(new ImageData(img.data, img.width, img.height), 0, 0);
@@ -494,7 +511,11 @@ function drawPlan(ctx, plan, view, pxPerMm) {
       ctx.lineWidth = Math.max(0.6, 2 / pxPerMm);
       ctx.stroke(over);
     }
-    const small = labelSize(plan, plan.tiles[0] || { size: 10 }) * pxPerMm;
+    // readable when the SMALLEST tile's number is (with mixed sizes the first
+    // tile can be a large one)
+    let smallest = Infinity;
+    for (const t of plan.tiles) if (t.size < smallest) smallest = t.size;
+    const small = labelSize(plan, { size: isFinite(smallest) ? smallest : 10 }) * pxPerMm;
     if (small < 7) return 'zoom in to read the numbers';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -563,7 +584,10 @@ function paint() {
 
 // --------------------------------------------------------------- hover
 function buildHit(plan) {
-  const cell = Math.max(...plan.tiles.map((t) => t.size), 1) * 1.5;
+  // a loop, not Math.max(...): a spread of 125 k+ values overflows the stack
+  let biggest = 1;
+  for (const t of plan.tiles) if (t.size > biggest) biggest = t.size;
+  const cell = biggest * 1.5;
   const grid = new Map();
   plan.tiles.forEach((t, i) => {
     const kk = `${Math.floor(t.cx / cell)},${Math.floor(t.cy / cell)}`;
@@ -631,9 +655,10 @@ function renderBom() {
   const plan = state.plan;
   if (!plan) return;
   const b = plan.bom;
-  const types = state.tileSet.types;
+  // names from the plan itself: its type indices may not match the tile set
+  // being edited (a type deleted since, a rerun still pending or failed)
   const rows = b.rows.map((r) => {
-    const name = (types[r.t] && types[r.t].name) || r.name;
+    const name = r.name;
     return `<tr><td>${r.num}</td><td><span class="sw" style="background:${r.hex}"></span></td><td>${escapeHtml(name)}</td>` +
       `<td>${r.placed}</td><td>${r.withOverage}</td><td>${r.stock ?? '—'}</td>` +
       `<td class="${r.stock !== null && r.toBuy ? 'bad' : ''}">${r.toBuy}</td></tr>`;
@@ -681,7 +706,7 @@ function bindExports() {
     updatePrintNote();
     $('printDlg').showModal();
   });
-  for (const id of ['paper', 'pTemplates', 'pMaps']) $(id).addEventListener('change', updatePrintNote);
+  for (const id of ['paper', 'pSummary', 'pTemplates', 'pMaps']) $(id).addEventListener('change', updatePrintNote);
   $('printClose').addEventListener('click', () => $('printDlg').close());
   $('printGo').addEventListener('click', () => {
     const plan = state.plan;
@@ -785,9 +810,15 @@ function bindImage() {
   for (const b of document.querySelectorAll('[data-sample]')) b.addEventListener('click', () => loadSample(b.dataset.sample));
 }
 
+/** loadImage on a File, releasing its object URL afterwards, read or not. */
+async function loadFile(f, maxDim) {
+  const url = URL.createObjectURL(f);
+  try { return await loadImage(url, maxDim); } finally { URL.revokeObjectURL(url); }
+}
+
 async function openFile(f) {
   try {
-    setImage(await loadImage(URL.createObjectURL(f)), f.name.replace(/\.[^.]+$/, '') || 'mosaic');
+    setImage(await loadFile(f), f.name.replace(/\.[^.]+$/, '') || 'mosaic');
   } catch (err) {
     setStatus(err.message, 'bad');
   }

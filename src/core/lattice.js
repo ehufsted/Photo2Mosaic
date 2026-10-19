@@ -66,8 +66,10 @@ export function lattice(shape, s, g, W, H, edge, opts = {}) {
   if (!(g >= 0)) throw new Error('grout width cannot be negative');
   const Wi = W - 2 * edge, Hi = H - 2 * edge;
   if (!(Wi >= s && Hi >= s)) throw new Error('the piece is smaller than one tile and its edge gap');
+  // a loose early guard (the area estimate runs a little high), so a typo'd
+  // width never generates a hundred million tiles; the exact count is below
   const est = (Wi * Hi) / cellArea(shape, s, g);
-  if (est > MAX_TILES) throw new Error(`about ${Math.round(est).toLocaleString()} tiles is too many — use larger tiles or a smaller piece`);
+  if (est > 1.5 * MAX_TILES) throw tooMany(Math.round(est), true);
 
   const raw = shape === 'square' ? squares(s, g, Wi, Hi, !!opts.bond)
     : shape === 'triangle' ? triangles(s, g, Wi, Hi)
@@ -80,6 +82,7 @@ export function lattice(shape, s, g, W, H, edge, opts = {}) {
     return b.x0 >= -eps && b.y0 >= -eps && b.x1 <= Wi + eps && b.y1 <= Hi + eps;
   });
   if (!kept.length) throw new Error('no whole tile fits inside the edge gap');
+  if (kept.length > MAX_TILES) throw tooMany(kept.length, false);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const c of kept) {
     const b = tileBox(c.tile);
@@ -156,6 +159,13 @@ function triangles(s, g, Wi, Hi) {
     }
   }
   return { cells, pitchX: A / 2, pitchY: hR, ox: 0, oy: 0, nbrDist: 0.7 * A };
+}
+
+/** The tile-cap error; `code` lets the app tell it from other errors (it alerts). */
+function tooMany(n, about) {
+  const err = new Error(`${about ? 'about ' : ''}${n.toLocaleString('en-US')} tiles is more than the ${MAX_TILES.toLocaleString('en-US')} limit — use larger tiles or a smaller piece`);
+  err.code = 'TOO_MANY_TILES';
+  return err;
 }
 
 export function tileBox(t) {

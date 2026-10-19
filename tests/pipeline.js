@@ -57,6 +57,10 @@ export function run() {
   const reds = pl.tiles.filter((t) => t.t === 4).length;
   check('30 red tiles in stock on an all-red image: exactly 30 red, none beyond stock', reds === 30 && pl.stats.over === 0, `${reds} red, ${pl.stats.over} beyond`);
 
+  const big = runPipeline(noise, { ...plain, tiles: [...tileSet(PAL, 10), ...tileSet(['#999999'], 22, [4])] }, 'lattice', { dither: 0.6 });
+  check('Regular lattice with a count only on an unlaid 22 mm type: still dithers, no stock note',
+    !/does not dither/.test(big.notes.join(' ')) && big.stats.assignMode === 'nearest', `${big.stats.assignMode}; ${big.notes.join('; ')}`);
+
   const mix = runPipeline(flatRGBA(60, 40, [0x99, 0x99, 0x99]), { ...plain, tiles: [...tileSet(PAL, 10), ...tileSet(['#999999'], 22)] }, 'mixed', { flat: 6, dither: 0 });
   const bigs = mix.tiles.filter((t) => t.size === 22);
   check('mixed sizes end to end: large tiles take only the large type', bigs.length > 0 && bigs.every((t) => t.t === 6) &&

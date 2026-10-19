@@ -1,5 +1,6 @@
 import { section, check, num, tileGaps } from './runner.js';
 import { lattice, tileArea, cellArea, tileBox, SHAPES } from '../src/core/lattice.js';
+import { MAX_TILES } from '../src/core/units.js';
 import { area, overlaps, polyDistance } from '../src/core/geom.js';
 
 export function run() {
@@ -64,7 +65,14 @@ export function run() {
 
   let threw = '';
   try { lattice('square', 1, 0, 10000, 10000, 0); } catch (err) { threw = err.message; }
-  check('a lattice of 100 million tiles is refused with a reason', /too many/.test(threw), threw);
+  check('a lattice of 100 million tiles is refused early, with a reason', /more than the 100,000 limit/.test(threw), threw);
+  // the cap is on the exact count: 400 × 250 one-mm tiles is exactly 100 000
+  const atCap = lattice('square', 1, 0, 400, 250, 0);
+  check(`exactly ${MAX_TILES.toLocaleString('en-US')} tiles is allowed`, atCap.cells.length === MAX_TILES, `${atCap.cells.length}`);
+  let code = '';
+  threw = '';
+  try { lattice('square', 1, 0, 401, 250, 0); } catch (err) { threw = err.message; code = err.code; }
+  check('100 250 tiles is refused, with the code the app alerts on', code === 'TOO_MANY_TILES' && /100,250 tiles is more than the 100,000 limit/.test(threw), threw);
   threw = '';
   try { lattice('square', 50, 2, 40, 40, 2); } catch (err) { threw = err.message; }
   check('a piece smaller than one tile is refused', /smaller than one tile/.test(threw), threw);
