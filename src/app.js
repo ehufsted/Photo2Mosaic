@@ -1,0 +1,849 @@
+// UI wiring. Compute happens in worker.js; this module gathers settings, paints
+// the plan and exports it. The only file that knows what a DOM is (plus
+// svg.js's download helper).
+//
+// LENGTHS ARE HELD IN mm. Every length field (class "len", and the tile sizes)
+// shows its value in the chosen units, and `state.len` / the tile set keep the
+// millimeters; switching units only rewrites what the fields display.
+//
+// THE PREVIEW IS DRAWN FROM THE PLAN, not from pixels the worker made: the plan
+// is geometry in mm, so every view is crisp at any zoom, and what is on screen is
+// exactly what the templates will print.
+
+import { METHODS, byId, defaultsFor, paramVisible } from './methods/index.js';
+import { defaultTileSet, parseTileSet, tileSetJSON, hasLimits, sizesInUse } from './core/tiles.js';
+import { SIZE_MEANS } from './core/lattice.js';
+import { toMm, fromMm, applyTone, pieceGeometry } from './core/units.js';
+import { hexToLinear, linearToHex, inkOn, LINEAR_LUT, normalizeHex } from './core/color.js';
+import { inside } from './core/geom.js';
+import { sectionSVG, pieceSVG, tilesBox, labelSize, downloadFile } from './core/svg.js';
+import { planHTML, PAPERS, pageWindows, fmtLen, areaText, volumeText } from './core/printout.js';
+import { bomCSV } from './core/bom.js';
+import { generateSample } from './app/samples.js';
+
+const $ = (id) => document.getElementById(id);
+const STORE = 'photo2mosaic.v1';
+
+const LEN_IDS = ['widthMm', 'heightMm', 'grout', 'edge', 'sectionMm', 'thickness'];
+
+const state = {
+  rgba: null,           // {width, height, data} as loaded
+  imageName: 'mosaic',
+  toned: null,          // canvas of the toned image, for the Source view
+  units: 'mm',
+  len: { widthMm: 600, heightMm: 0, grout: 3, edge: 3, sectionMm: 300, thickness: 4 },
+  tileSet: defaultTileSet(),
+  methodId: METHODS[0].id,
+  params: Object.fromEntries(METHODS.map((m) => [m.id, defaultsFor(m)])),
+  view: 'mosaic',
+  plan: null,
+  hit: null,            // spatial hash over the plan's tiles, for hover
+  jobId: 0,
+  pending: false,
+};
+window.photo2Mosaic = state;   // for driving the app from DevTools / the CDP harness
+
+// ------------------------------------------------------------------ persistence
+// Only conveniences live in localStorage (the tile set and settings a person
+// typed): a private window or blocked storage just starts from the defaults.
+function save() {
+  try {
+    localStorage.setItem(STORE, JSON.stringify({
+      units: state.units, len: state.len, tileSet: state.tileSet, methodId: state.methodId, params: state.params,
+      groutColor: $('groutColor').value, groutAware: $('groutAware').checked, stock: $('stock').value,
+      overage: $('overage').value,
+    }));
+  } catch { /* storage unavailable */ }
+}
+
+function restore() {
+  let o = null;
+  try { o = JSON.parse(localStorage.getItem(STORE) || 'null'); } catch { o = null; }
+  if (!o) return;
+  if (o.units === 'in' || o.units === 'mm') state.units = o.units;
+  if (o.len) for (const k of LEN_IDS) if (isFinite(o.len[k])) state.len[k] = o.len[k];
+  if (o.tileSet) { try { state.tileSet = parseTileSet(o.tileSet).set; } catch { /* keep default */ } }
+  if (o.methodId && METHODS.some((m) => m.id === o.methodId)) state.methodId = o.methodId;
+  if (o.params) for (const m of METHODS) state.params[m.id] = { ...defaultsFor(m), ...(o.params[m.id] || {}) };
+  if (normalizeHex(o.groutColor)) $('groutColor').value = normalizeHex(o.groutColor);
+  if (typeof o.groutAware === 'boolean') $('groutAware').checked = o.groutAware;
+  if (o.stock === 'greedy' || o.stock === 'optimal') $('stock').value = o.stock;
+  if (isFinite(o.overage)) $('overage').value = o.overage;
+}
+
+// ------------------------------------------------------------------ worker
+let worker = null;
+
+function spawnWorker() {
+  try {
+    const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+    w.onmessage = onWorkerMessage;
+    w.onerror = (e) => setStatus(`worker error: ${e.message}`, 'bad');
+    return w;
+  } catch (err) {
+    setStatus('module workers unavailable — see console', 'bad');
+    console.error(err);
+    return null;
+  }
+}
+worker = spawnWorker();
+
+/** A busy worker cannot see a stop message; terminating it is the only cancel. */
+function cancelInFlight() {
+  if (!worker || !state.pending) return;
+  worker.terminate();
+  worker = spawnWorker();
+  state.pending = false;
+}
+
+function onWorkerMessage(ev) {
+  const msg = ev.data;
+  if (msg.jobId !== state.jobId) return;
+  if (msg.type === 'progress') { setStatus(msg.stage + '…'); return; }
+  if (msg.type === 'error') {
+    state.pending = false;
+    setStatus(`error: ${msg.message}`, 'bad');
+    console.error(msg.stack || msg.message);
+    return;
+  }
+  if (msg.type === 'done') {
+    state.pending = false;
+    state.plan = msg.plan;
+    state.hit = buildHit(msg.plan);
+    setStatus(`ready · ${(msg.ms / 1000).toFixed(1)} s`);
+    paint();
+    updateStats();
+    renderBom();
+  }
+}
+
+// ----------------------------------------------------------------- settings
+const num = (id) => parseFloat($(id).value);
+
+function readSettings() {
+  return {
+    ...state.len,
+    units: state.units,
+    shape: state.tileSet.shape,
+    tiles: state.tileSet.types,
+    groutColor: $('groutColor').value,
+    groutAware: $('groutAware').checked,
+    stock: $('stock').value,
+    overage: num('overage') || 0,
+    gamma: num('gamma'), brightness: num('brightness'), saturation: num('saturation'),
+  };
+}
+
+/** Catch settings the pipeline would reject, and say why here rather than as an error. */
+function validate(s) {
+  if (!(s.widthMm > 0)) return 'enter a width';
+  if (!(s.heightMm >= 0)) return 'height must be 0 (from the image) or more';
+  if (!(s.grout >= 0) || !(s.edge >= 0)) return 'grout and edge gap cannot be negative';
+  const sizes = sizesInUse(s.tiles);
+  if (!sizes.length) return 'tick at least one tile type';
+  if (s.tiles.some((t) => t.use && !(t.size > 0))) return 'every tile type in use needs a size';
+  return '';
+}
+
+function run() {
+  if (!state.rgba || !worker) return;
+  const settings = readSettings();
+  updatePieceNote(settings);
+  const problem = validate(settings);
+  if (problem) { setStatus(problem, 'bad'); return; }
+  save();
+  cancelInFlight();
+  if (!worker) return;
+  state.jobId++;
+  state.pending = true;
+  setStatus('working…');
+  worker.postMessage({
+    type: 'run', jobId: state.jobId, rgba: state.rgba, settings,
+    methodId: state.methodId, params: state.params[state.methodId],
+  });
+}
+
+let runTimer = null;
+function scheduleRun(delay = 250) {
+  clearTimeout(runTimer);
+  runTimer = setTimeout(run, delay);
+}
+
+// ------------------------------------------------------------------- units
+const L = (mm, dp) => fmtLen(mm, state.units, dp);
+const unitLabel = () => (state.units === 'in' ? 'in' : 'mm');
+
+function showLengths() {
+  for (const id of LEN_IDS) $(id).value = L(state.len[id], state.units === 'in' ? 4 : 2);
+  for (const el of document.querySelectorAll('.u')) el.textContent = unitLabel();
+  for (const b of document.querySelectorAll('#unitSeg button')) b.setAttribute('aria-pressed', String(b.dataset.units === state.units));
+}
+
+function bindLengths() {
+  for (const id of LEN_IDS) {
+    $(id).addEventListener('input', () => {
+      const v = parseFloat($(id).value);
+      if (isFinite(v)) { state.len[id] = toMm(v, state.units); scheduleRun(); }
+    });
+  }
+  for (const b of document.querySelectorAll('#unitSeg button')) {
+    b.addEventListener('click', () => {
+      state.units = b.dataset.units;
+      showLengths();
+      renderTypes();
+      updatePieceNote(readSettings());
+      updateStats();
+      renderBom();
+      save();
+    });
+  }
+}
+
+function updatePieceNote(s) {
+  if (!state.rgba) return;
+  const geo = pieceGeometry(state.rgba, s);
+  const other = state.units === 'in' ? 'mm' : 'in';
+  $('pieceNote').innerHTML = `piece <b>${L(geo.W)} × ${L(geo.H)} ${unitLabel()}</b> ` +
+    `(${fmtLen(geo.W, other)} × ${fmtLen(geo.H, other)} ${other})` +
+    (s.heightMm > 0 ? ' · image cropped to cover' : '');
+}
+
+// --------------------------------------------------------------- tile set
+function renderTypes() {
+  const set = state.tileSet;
+  $('shape').value = set.shape;
+  $('sizeMeans').textContent = `Size is the tile's ${SIZE_MEANS[set.shape]}, in ${state.units === 'in' ? 'inches' : 'mm'}.`;
+  const host = $('typeRows');
+  host.innerHTML = '';
+  set.types.forEach((t, i) => {
+    const tr = document.createElement('tr');
+    if (!t.use) tr.className = 'off';
+    tr.innerHTML =
+      `<td><input type="checkbox" class="use"${t.use ? ' checked' : ''}></td>` +
+      `<td class="num">${i + 1}</td>` +
+      `<td><input type="color" class="hex" value="${t.hex}"></td>` +
+      `<td><input type="text" class="name" maxlength="60"></td>` +
+      `<td><input type="number" class="size" min="0" step="any" value="${L(t.size, state.units === 'in' ? 4 : 2)}"></td>` +
+      `<td><input type="number" class="count" min="0" step="1" placeholder="∞" value="${t.count ?? ''}"></td>` +
+      '<td><button class="pick" title="sample this color from a photo">◎</button>' +
+      `<button class="del" title="remove this type">✕</button></td>`;
+    tr.querySelector('.name').value = t.name;
+    const on = (sel, ev, fn) => tr.querySelector(sel).addEventListener(ev, fn);
+    on('.use', 'change', (e) => { t.use = e.target.checked; tr.className = t.use ? '' : 'off'; changed(); });
+    on('.hex', 'input', (e) => { t.hex = e.target.value; changed(); });
+    on('.name', 'input', (e) => { t.name = e.target.value; save(); renderBom(); });
+    on('.size', 'input', (e) => { const v = parseFloat(e.target.value); if (v > 0) { t.size = toMm(v, state.units); changed(); } });
+    on('.count', 'input', (e) => {
+      const v = e.target.value.trim();
+      t.count = v === '' ? null : Math.max(0, Math.floor(Number(v)) || 0);
+      $('stockRow').hidden = !hasLimits(set.types);
+      changed();
+    });
+    on('.pick', 'click', () => openPhoto(i));
+    on('.del', 'click', () => {
+      if (set.types.length <= 1) return;
+      set.types.splice(i, 1);
+      renderTypes();
+      changed();
+    });
+    host.appendChild(tr);
+  });
+  $('stockRow').hidden = !hasLimits(set.types);
+}
+
+function changed() { save(); scheduleRun(); }
+
+function addType(hex = '#808080', name = '') {
+  const set = state.tileSet;
+  const last = set.types[set.types.length - 1];
+  set.types.push({ name: name || `Tile ${set.types.length + 1}`, hex, size: last ? last.size : 20, count: null, use: true });
+  renderTypes();
+  changed();
+}
+
+function bindTileSet() {
+  $('shape').addEventListener('change', () => { state.tileSet.shape = $('shape').value; renderTypes(); buildParamUI(); changed(); });
+  $('addType').addEventListener('click', () => addType());
+  $('saveSet').addEventListener('click', () => downloadFile(tileSetJSON(state.tileSet), `tiles-${state.tileSet.shape}.json`, 'application/json'));
+  $('loadSet').addEventListener('click', () => $('setFile').click());
+  $('setFile').addEventListener('change', async () => {
+    const f = $('setFile').files[0];
+    $('setFile').value = '';
+    if (!f) return;
+    try {
+      const { set, problems } = parseTileSet(await f.text());
+      state.tileSet = set;
+      renderTypes();
+      buildParamUI();
+      changed();
+      setStatus(problems.length ? `loaded, with problems: ${problems.join('; ')}` : `loaded ${set.types.length} tile types`, problems.length ? 'warn' : '');
+    } catch (err) {
+      setStatus(`could not load the tile set: ${err.message}`, 'bad');
+    }
+  });
+  $('stock').addEventListener('change', changed);
+  $('overage').addEventListener('input', changed);
+}
+
+// ------------------------------------------------------- sample from a photo
+const photo = { data: null, w: 0, h: 0, target: -1, picked: null };
+
+function openPhoto(target = -1) {
+  photo.target = target;
+  renderPhotoTargets();
+  $('photoDlg').showModal();
+  if (!photo.data) $('photoFile').click();
+}
+
+function renderPhotoTargets() {
+  const sel = $('photoTarget');
+  sel.innerHTML = state.tileSet.types.map((t, i) => `<option value="${i}">#${i + 1} ${escapeHtml(t.name)}</option>`).join('');
+  if (photo.target >= 0) sel.value = String(photo.target);
+}
+
+function bindPhoto() {
+  $('samplePhoto').addEventListener('click', () => openPhoto());
+  $('photoLoad').addEventListener('click', () => $('photoFile').click());
+  $('photoFile').addEventListener('change', async () => {
+    const f = $('photoFile').files[0];
+    $('photoFile').value = '';
+    if (!f) return;
+    const img = await loadImage(URL.createObjectURL(f), 2000);
+    const c = $('photoCanvas');
+    c.width = img.width; c.height = img.height;
+    c.getContext('2d').putImageData(new ImageData(img.data, img.width, img.height), 0, 0);
+    photo.data = img.data; photo.w = img.width; photo.h = img.height;
+  });
+  const showR = () => { $('photoRadiusVal').textContent = $('photoRadius').value; };
+  $('photoRadius').addEventListener('input', showR);
+  showR();
+  $('photoCanvas').addEventListener('click', (e) => {
+    if (!photo.data) return;
+    const c = $('photoCanvas'), r = c.getBoundingClientRect();
+    const x = ((e.clientX - r.left) / r.width) * c.width, y = ((e.clientY - r.top) / r.height) * c.height;
+    const R = parseInt($('photoRadius').value, 10);
+    const sum = [0, 0, 0];
+    let n = 0;
+    for (let yy = Math.max(0, Math.round(y - R)); yy <= Math.min(photo.h - 1, Math.round(y + R)); yy++) {
+      for (let xx = Math.max(0, Math.round(x - R)); xx <= Math.min(photo.w - 1, Math.round(x + R)); xx++) {
+        if ((xx - x) ** 2 + (yy - y) ** 2 > R * R) continue;
+        const q = 4 * (yy * photo.w + xx);
+        for (let k = 0; k < 3; k++) sum[k] += LINEAR_LUT[photo.data[q + k]];
+        n++;
+      }
+    }
+    if (!n) return;
+    photo.picked = linearToHex(sum.map((v) => v / n));
+    $('photoSwatch').style.background = photo.picked;
+    $('photoHex').textContent = photo.picked;
+    $('photoApply').disabled = false;
+    $('photoAdd').disabled = false;
+  });
+  $('photoApply').addEventListener('click', () => {
+    const i = parseInt($('photoTarget').value, 10);
+    const t = state.tileSet.types[i];
+    if (!t || !photo.picked) return;
+    t.hex = photo.picked;
+    renderTypes();
+    changed();
+  });
+  $('photoAdd').addEventListener('click', () => {
+    if (!photo.picked) return;
+    addType(photo.picked, `Sampled ${photo.picked}`);
+    photo.target = state.tileSet.types.length - 1;
+    renderPhotoTargets();
+  });
+  $('photoClose').addEventListener('click', () => $('photoDlg').close());
+}
+
+// ------------------------------------------------------------- method params
+function buildMethodSelect() {
+  const sel = $('method');
+  sel.innerHTML = METHODS.map((m) => `<option value="${m.id}">${m.label}</option>`).join('');
+  sel.value = state.methodId;
+  sel.addEventListener('change', () => {
+    state.methodId = sel.value;
+    buildParamUI();
+    changed();
+  });
+}
+
+function buildParamUI() {
+  const m = byId(state.methodId);
+  $('methodBlurb').textContent = m.blurb;
+  const env = { shape: state.tileSet.shape, nSizes: sizesInUse(state.tileSet.types).length };
+  renderParams($('methodParams'), m.params, state.params[m.id], env);
+}
+
+/** Controls for a method's params, as in HalftoneCuttable: range, select or checkbox. */
+function renderParams(host, defs, values, env) {
+  host.innerHTML = '';
+  for (const p of defs) {
+    if (!paramVisible(p, values, env)) continue;
+    const id = `param-${p.key}`;
+    let el;
+    if (p.type === 'checkbox') {
+      el = document.createElement('label');
+      el.className = 'check';
+      el.innerHTML = `<input type="checkbox" id="${id}"> ${p.label}`;
+      const input = el.querySelector('input');
+      input.checked = !!values[p.key];
+      input.addEventListener('change', () => { values[p.key] = input.checked; buildParamUI(); changed(); });
+    } else if (p.type === 'select') {
+      el = document.createElement('div');
+      el.className = 'row';
+      el.innerHTML = `<label for="${id}">${p.label}</label><select id="${id}">` +
+        p.options.map(([v, l]) => `<option value="${v}">${l}</option>`).join('') + '</select>';
+      const input = el.querySelector('select');
+      input.value = values[p.key];
+      input.addEventListener('change', () => { values[p.key] = input.value; buildParamUI(); changed(); });
+    } else {
+      el = document.createElement('div');
+      el.className = 'row';
+      el.innerHTML = `<label for="${id}">${p.label}</label>` +
+        `<input type="range" id="${id}" min="${p.min}" max="${p.max}" step="${p.step}"><span class="val"></span>`;
+      const input = el.querySelector('input'), val = el.querySelector('.val');
+      const dp = p.dp ?? (p.step >= 1 ? 0 : 2);
+      const show = () => { val.textContent = Number(input.value).toFixed(dp) + (p.unit ? ` ${p.unit}` : ''); };
+      input.value = values[p.key];
+      show();
+      input.addEventListener('input', () => { values[p.key] = parseFloat(input.value); show(); changed(); });
+    }
+    if (p.hint) el.title = p.hint;
+    host.appendChild(el);
+  }
+}
+
+// ------------------------------------------------------------------- paint
+const MAX_BACKING = 8192;
+
+/** Canvas sized for the view; returns the px-per-mm transform. */
+function sizeCanvas(plan) {
+  const canvas = $('view');
+  const stage = $('stage');
+  const { W, H } = plan.piece;
+  const fit = Math.min((stage.clientWidth - 28) / W, (stage.clientHeight - 28) / H);
+  const zoom = parseFloat($('zoom').value) || 1;
+  let cssPerMm = Math.max(0.05, fit * zoom);
+  const dpr = window.devicePixelRatio || 1;
+  let k = cssPerMm * dpr;
+  if (Math.max(W, H) * k > MAX_BACKING) { k = MAX_BACKING / Math.max(W, H); cssPerMm = k / dpr; }
+  canvas.width = Math.max(1, Math.round(W * k));
+  canvas.height = Math.max(1, Math.round(H * k));
+  canvas.style.width = `${Math.round(W * cssPerMm)}px`;
+  canvas.style.height = `${Math.round(H * cssPerMm)}px`;
+  return { k, cssPerMm };
+}
+
+function tilePath(t, path = new Path2D()) {
+  if (t.kind === 'circle') {
+    path.moveTo(t.cx + t.r, t.cy);
+    path.arc(t.cx, t.cy, t.r, 0, 2 * Math.PI);
+  } else {
+    path.moveTo(t.pts[0], t.pts[1]);
+    for (let i = 2; i < t.pts.length; i += 2) path.lineTo(t.pts[i], t.pts[i + 1]);
+    path.closePath();
+  }
+  return path;
+}
+
+/** Draw the plan in a view onto a 2D context already scaled to mm. */
+function drawPlan(ctx, plan, view, pxPerMm) {
+  const { W, H } = plan.piece;
+  if (view === 'source') {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, W, H);
+    if (state.toned) {
+      const R = plan.imageRect;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(state.toned, R.x, R.y, R.w, R.h);
+      ctx.restore();
+    }
+    return;
+  }
+  ctx.fillStyle = view === 'diff' ? '#3a3a3a' : plan.grout.hex;
+  ctx.fillRect(0, 0, W, H);
+  if (view === 'diff') {
+    // ΔE as a sequential ramp: white (0) through amber to dark red (20+)
+    const bins = new Map();
+    for (const t of plan.tiles) {
+      const b = Math.min(20, Math.round(t.dE));
+      if (!bins.has(b)) bins.set(b, new Path2D());
+      tilePath(t, bins.get(b));
+    }
+    for (const [b, p] of bins) { ctx.fillStyle = diffColor(b / 20); ctx.fill(p); }
+    return;
+  }
+  const byType = new Map();
+  for (const t of plan.tiles) {
+    if (!byType.has(t.t)) byType.set(t.t, new Path2D());
+    tilePath(t, byType.get(t.t));
+  }
+  for (const [ti, p] of byType) {
+    ctx.fillStyle = ti >= 0 ? plan.types[ti].hex : '#ff00ff';
+    ctx.fill(p);
+  }
+  if (view === 'numbers') {
+    const over = new Path2D();
+    let anyOver = false;
+    for (const t of plan.tiles) if (t.over) { tilePath(t, over); anyOver = true; }
+    if (anyOver) {
+      ctx.strokeStyle = '#ff00ff';
+      ctx.lineWidth = Math.max(0.6, 2 / pxPerMm);
+      ctx.stroke(over);
+    }
+    const small = labelSize(plan, plan.tiles[0] || { size: 10 }) * pxPerMm;
+    if (small < 7) return 'zoom in to read the numbers';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const inks = plan.types.map((ty) => inkOn(hexToLinear(ty.hex)));
+    let lastFont = '';
+    for (const t of plan.tiles) {
+      if (t.t < 0) continue;
+      const f = `${labelSize(plan, t).toFixed(2)}px Arial, Helvetica, sans-serif`;
+      if (f !== lastFont) { ctx.font = f; lastFont = f; }
+      ctx.fillStyle = inks[t.t];
+      ctx.fillText(String(plan.types[t.t].num), t.cx, t.cy);
+    }
+  }
+  return '';
+}
+
+function diffColor(u) {
+  // white -> amber -> dark red
+  const a = [255, 255, 255], b = [240, 170, 40], c = [140, 20, 20];
+  const [p, q, s] = u < 0.5 ? [a, b, u / 0.5] : [b, c, (u - 0.5) / 0.5];
+  return `rgb(${p.map((v, i) => Math.round(v + (q[i] - v) * s)).join(',')})`;
+}
+
+function drawSections(ctx, plan, pxPerMm) {
+  ctx.save();
+  ctx.lineWidth = Math.max(0.5, 2 / pxPerMm);
+  ctx.strokeStyle = '#ffffff';
+  ctx.setLineDash([6 / pxPerMm, 4 / pxPerMm]);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  // the label is a chip in the section's top-left corner, about 14 px tall
+  // on screen, so it never hides the numbers it labels
+  const fs = Math.max(14 / pxPerMm * (window.devicePixelRatio || 1), 1);
+  ctx.font = `bold ${fs}px system-ui, sans-serif`;
+  for (const sec of plan.sections) {
+    const b = tilesBox(plan.tiles, sec.tiles);
+    ctx.setLineDash([6 / pxPerMm, 4 / pxPerMm]);
+    ctx.strokeRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+    const w = ctx.measureText(sec.label).width + fs * 0.6;
+    ctx.fillStyle = '#000000b0';
+    ctx.fillRect(b.x0, b.y0, w, fs * 1.3);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(sec.label, b.x0 + fs * 0.3, b.y0 + fs * 0.15);
+  }
+  ctx.restore();
+}
+
+const HINTS = {
+  mosaic: 'tiles in their colors, on the grout',
+  numbers: 'each tile\'s type number, as on the templates (magenta outline: beyond stock)',
+  source: 'the image, where it lies on the piece',
+  diff: 'ΔE per tile: white = on target, amber ≈ 10, dark red = 20 or more',
+};
+
+function paint() {
+  const plan = state.plan;
+  if (!plan) return;
+  const canvas = $('view');
+  const { k } = sizeCanvas(plan);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(k, 0, 0, k, 0, 0);
+  const msg = drawPlan(ctx, plan, state.view, k);
+  if ($('showSections').checked && plan.sections.length > 1) drawSections(ctx, plan, k);
+  $('hint').textContent = msg || HINTS[state.view] || '';
+}
+
+// --------------------------------------------------------------- hover
+function buildHit(plan) {
+  const cell = Math.max(...plan.tiles.map((t) => t.size), 1) * 1.5;
+  const grid = new Map();
+  plan.tiles.forEach((t, i) => {
+    const kk = `${Math.floor(t.cx / cell)},${Math.floor(t.cy / cell)}`;
+    if (!grid.has(kk)) grid.set(kk, []);
+    grid.get(kk).push(i);
+  });
+  return { cell, grid };
+}
+
+function tileAt(x, y) {
+  const plan = state.plan, hit = state.hit;
+  if (!plan || !hit) return -1;
+  const i0 = Math.floor(x / hit.cell), j0 = Math.floor(y / hit.cell);
+  for (let i = i0 - 1; i <= i0 + 1; i++) {
+    for (let j = j0 - 1; j <= j0 + 1; j++) {
+      for (const n of hit.grid.get(`${i},${j}`) || []) {
+        const t = plan.tiles[n];
+        if (t.kind === 'circle' ? Math.hypot(x - t.cx, y - t.cy) <= t.r : inside(t.pts, x, y)) return n;
+      }
+    }
+  }
+  return -1;
+}
+
+function bindHover() {
+  const canvas = $('view');
+  canvas.addEventListener('mousemove', (e) => {
+    const plan = state.plan;
+    if (!plan) return;
+    const r = canvas.getBoundingClientRect();
+    const x = ((e.clientX - r.left) / r.width) * plan.piece.W, y = ((e.clientY - r.top) / r.height) * plan.piece.H;
+    const n = tileAt(x, y);
+    if (n < 0) { $('hint').textContent = `${L(x)}, ${L(y)} ${unitLabel()}`; return; }
+    const t = plan.tiles[n], ty = plan.types[t.t];
+    $('hint').textContent = `#${ty ? ty.num : '?'} ${ty ? ty.name : ''} · ${L(t.size)} ${unitLabel()} · section ${plan.sections[t.sec].label}` +
+      ` · ΔE ${t.dE.toFixed(1)} · image ${t.target}${t.over ? ' · beyond stock' : ''}`;
+  });
+  canvas.addEventListener('mouseleave', () => { $('hint').textContent = HINTS[state.view] || ''; });
+}
+
+// ------------------------------------------------------------------- stats
+function setStat(id, text, cls = '') {
+  const el = $(id);
+  el.textContent = text;
+  el.className = cls;
+}
+
+function updateStats() {
+  const plan = state.plan;
+  if (!plan) return;
+  const st = plan.stats;
+  setStat('statTiles', st.tiles.toLocaleString());
+  setStat('statPiece', `${L(plan.piece.W)} × ${L(plan.piece.H)} ${unitLabel()}`);
+  const g = plan.sectionGrid;
+  setStat('statSections', plan.sections.length > 1 ? `${plan.sections.length} (${g.nx}×${g.ny} tiles each)` : '1');
+  setStat('statMean', st.meanDE.toFixed(1), st.meanDE > 10 ? 'warn' : '');
+  setStat('statP95', st.p95DE.toFixed(1), st.p95DE > 20 ? 'warn' : '');
+  setStat('statOver', st.over.toLocaleString(), st.over ? 'bad' : '');
+  const notes = plan.notes.slice();
+  notes.push(`margins ${L(st.margins.x)} × ${L(st.margins.y)} ${unitLabel()}`);
+  $('methodNote').textContent = notes.join(' · ');
+}
+
+function renderBom() {
+  const plan = state.plan;
+  if (!plan) return;
+  const b = plan.bom;
+  const types = state.tileSet.types;
+  const rows = b.rows.map((r) => {
+    const name = (types[r.t] && types[r.t].name) || r.name;
+    return `<tr><td>${r.num}</td><td><span class="sw" style="background:${r.hex}"></span></td><td>${escapeHtml(name)}</td>` +
+      `<td>${r.placed}</td><td>${r.withOverage}</td><td>${r.stock ?? '—'}</td>` +
+      `<td class="${r.stock !== null && r.toBuy ? 'bad' : ''}">${r.toBuy}</td></tr>`;
+  }).join('');
+  $('bom').innerHTML = '<thead><tr><th>#</th><th></th><th>Tile</th><th>Placed</th><th>+ over</th><th>Stock</th><th>To buy</th></tr></thead>' +
+    `<tbody>${rows}</tbody><tfoot><tr><td></td><td></td><td>Total</td><td>${b.total}</td><td>${b.totalWithOverage}</td><td></td><td>${b.totalToBuy}</td></tr></tfoot>`;
+  $('groutNote').textContent = `Grout: about ${areaText(b.groutArea, state.units)}, ${volumeText(b.groutVolume, state.units)} at the tile thickness. ` +
+    `Tiles cover ${(100 * plan.stats.coverage).toFixed(0)}% of the piece.`;
+}
+
+// ------------------------------------------------------------------ export
+const fileBase = () => `${state.imageName}-${state.tileSet.shape}`;
+
+function bindExports() {
+  $('exportPiece').addEventListener('click', () => {
+    if (!state.plan) return;
+    downloadFile(pieceSVG(state.plan, { title: state.imageName }).text, `${fileBase()}-piece.svg`, 'image/svg+xml');
+  });
+  $('exportSections').addEventListener('click', async () => {
+    const plan = state.plan;
+    if (!plan) return;
+    for (let k = 0; k < plan.sections.length; k++) {
+      const t = sectionSVG(plan, k, { title: `${state.imageName} ${plan.sections[k].label}` });
+      downloadFile(t.text, `${fileBase()}-${plan.sections[k].label}.svg`, 'image/svg+xml');
+      // browsers drop downloads fired in one burst
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  });
+  $('exportCsv').addEventListener('click', () => {
+    if (state.plan) downloadFile(bomCSV(state.plan.bom), `${fileBase()}-bom.csv`, 'text/csv');
+  });
+  $('exportJson').addEventListener('click', () => {
+    if (state.plan) downloadFile(JSON.stringify(state.plan), `${fileBase()}-plan.json`, 'application/json');
+  });
+  $('exportPng').addEventListener('click', () => {
+    if (!state.plan) return;
+    const url = renderPNG(state.plan, state.view, 2400);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${fileBase()}-${state.view}.png`;
+    a.click();
+  });
+  $('printPlan').addEventListener('click', () => {
+    if (!state.plan) return;
+    updatePrintNote();
+    $('printDlg').showModal();
+  });
+  for (const id of ['paper', 'pTemplates', 'pMaps']) $(id).addEventListener('change', updatePrintNote);
+  $('printClose').addEventListener('click', () => $('printDlg').close());
+  $('printGo').addEventListener('click', () => {
+    const plan = state.plan;
+    if (!plan) return;
+    const html = planHTML(plan, {
+      paper: $('paper').value, units: state.units, title: `${state.imageName} mosaic`,
+      summary: $('pSummary').checked, maps: $('pMaps').checked, templates: $('pTemplates').checked,
+      mirror: $('pMirror').checked, previewURL: renderPNG(plan, 'mosaic', 1400),
+    });
+    const w = window.open('', '_blank');
+    if (!w) { setStatus('the browser blocked the new window: allow pop-ups for this page', 'bad'); return; }
+    w.document.open();
+    w.document.write(html);
+    w.document.close();
+    $('printDlg').close();
+  });
+}
+
+function updatePrintNote() {
+  const plan = state.plan;
+  if (!plan) return;
+  const paper = PAPERS[$('paper').value];
+  let pages = $('pSummary').checked ? 1 : 0;
+  if ($('pMaps').checked) pages += plan.sections.length;
+  if ($('pTemplates').checked) {
+    for (let k = 0; k < plan.sections.length; k++) {
+      const t = sectionSVG(plan, k);
+      pages += pageWindows(t.w, t.h, paper.w - 20, paper.h - 29).windows.length;
+    }
+  }
+  $('printNote').textContent = `${pages} pages. Print at 100% (actual size): each template has a 50 mm bar to check.`;
+}
+
+function renderPNG(plan, view, maxPx) {
+  const k = maxPx / Math.max(plan.piece.W, plan.piece.H);
+  const c = document.createElement('canvas');
+  c.width = Math.round(plan.piece.W * k);
+  c.height = Math.round(plan.piece.H * k);
+  const ctx = c.getContext('2d');
+  ctx.setTransform(k, 0, 0, k, 0, 0);
+  drawPlan(ctx, plan, view, k);
+  return c.toDataURL('image/png');
+}
+
+// ------------------------------------------------------------------- image
+/** Pixels from a URL, the longest side capped at maxDim. */
+function loadImage(url, maxDim = 4000) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+      const w = Math.max(1, Math.round(img.naturalWidth * s)), h = Math.max(1, Math.round(img.naturalHeight * s));
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      const d = ctx.getImageData(0, 0, w, h);
+      resolve({ width: w, height: h, data: d.data });
+    };
+    img.onerror = () => reject(new Error('could not read that image'));
+    img.src = url;
+  });
+}
+
+function setImage(rgba, name) {
+  state.rgba = rgba;
+  state.imageName = name;
+  updateToned();
+  run();
+}
+
+/** The toned image as a canvas, for the Source view. */
+function updateToned() {
+  if (!state.rgba) return;
+  const t = applyTone(state.rgba, num('gamma'), num('brightness'), num('saturation'));
+  const c = document.createElement('canvas');
+  c.width = t.width; c.height = t.height;
+  c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(t.data), t.width, t.height), 0, 0);
+  state.toned = c;
+}
+
+async function loadSample(kind) {
+  if (kind === 'rhino') {
+    try { setImage(await loadImage('assets/rhino.jpg'), 'rhino'); return; } catch { kind = 'sphere'; }
+  }
+  setImage(generateSample(kind).color, kind);
+}
+
+function bindImage() {
+  const drop = $('drop');
+  drop.addEventListener('click', () => $('file').click());
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', (e) => {
+    e.preventDefault();
+    drop.classList.remove('over');
+    const f = e.dataTransfer.files[0];
+    if (f) openFile(f);
+  });
+  $('file').addEventListener('change', () => { const f = $('file').files[0]; if (f) openFile(f); $('file').value = ''; });
+  for (const b of document.querySelectorAll('[data-sample]')) b.addEventListener('click', () => loadSample(b.dataset.sample));
+}
+
+async function openFile(f) {
+  try {
+    setImage(await loadImage(URL.createObjectURL(f)), f.name.replace(/\.[^.]+$/, '') || 'mosaic');
+  } catch (err) {
+    setStatus(err.message, 'bad');
+  }
+}
+
+// ------------------------------------------------------------------- misc
+function setStatus(text, cls = '') {
+  const el = $('status');
+  el.textContent = text;
+  el.className = cls;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function bindRange(id, fmt) {
+  const input = $(id), val = $(`${id}Val`);
+  const show = () => { val.textContent = fmt(parseFloat(input.value)); };
+  show();
+  input.addEventListener('input', () => { show(); updateToned(); scheduleRun(); });
+}
+
+function bindViews() {
+  for (const b of document.querySelectorAll('#viewSeg button')) {
+    b.addEventListener('click', () => {
+      state.view = b.dataset.view;
+      for (const o of document.querySelectorAll('#viewSeg button')) o.setAttribute('aria-pressed', String(o === b));
+      paint();
+    });
+  }
+  $('showSections').addEventListener('change', paint);
+  $('zoom').addEventListener('change', paint);
+  let resizeTimer = null;
+  window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(paint, 120); });
+}
+
+function init() {
+  restore();
+  showLengths();
+  bindLengths();
+  renderTypes();
+  bindTileSet();
+  bindPhoto();
+  buildMethodSelect();
+  buildParamUI();
+  bindViews();
+  bindHover();
+  bindExports();
+  bindImage();
+  for (const id of ['gamma', 'brightness', 'saturation']) bindRange(id, (v) => v.toFixed(2));
+  const showGrout = () => { $('groutHex').textContent = $('groutColor').value; };
+  showGrout();
+  $('groutColor').addEventListener('input', () => { showGrout(); changed(); });
+  $('groutAware').addEventListener('change', changed);
+  loadSample('sphere');
+}
+
+init();

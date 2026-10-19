@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photo2Mosaic</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #404040; --panel: #303030; --line: #ababff; --text: #e6e7ea;
+    --dim: #ffffff; --accent: #ababff; --warn: #e39820; --bad: #e06c75;
+    --pad: 12px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--bg); color: var(--text);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  header {
+    padding: 8px 14px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: baseline; gap: 12px; flex: 0 0 auto;
+  }
+  header h1 { font-size: 14px; margin: 0; font-weight: 600; letter-spacing: .01em; }
+  header .sub { color: var(--dim); font-size: 12px; }
+  main { flex: 1 1 auto; display: flex; min-height: 0; }
+
+  aside {
+    width: 380px; flex: 0 0 380px; border-right: 1px solid var(--line);
+    overflow-y: auto; padding: var(--pad); background: var(--panel);
+  }
+  details {
+    border: 1px solid var(--line); border-radius: 6px;
+    margin: 0 0 12px; overflow: hidden;
+  }
+  details > summary {
+    color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .07em;
+    cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px;
+    padding: 8px 10px;
+  }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary:hover { background: #ffffff10; }
+  details > summary::after { content: '▸'; margin-left: auto; transition: transform .15s; }
+  details[open] > summary::after { transform: rotate(90deg); }
+  details > .body { padding: 0 10px 10px; }
+
+  .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+  .row label { flex: 0 0 110px; color: var(--dim); }
+  .row input[type=range] { flex: 1 1 auto; min-width: 0; }
+  .row .val { flex: 0 0 62px; text-align: right; font-variant-numeric: tabular-nums; }
+  .row .unit { color: var(--dim); font-size: 12px; }
+  .row[hidden], .group[hidden] { display: none; }
+  input[type=number], input[type=text], select {
+    background: #12131a; color: var(--text); border: 1px solid var(--line);
+    border-radius: 4px; padding: 3px 6px; font: inherit; width: 100%;
+  }
+  input[type=number] { width: 80px; }
+  input[type=color] {
+    width: 44px; height: 26px; padding: 0 2px; border: 1px solid var(--line);
+    border-radius: 4px; background: #12131a; cursor: pointer;
+  }
+  button {
+    background: #262933; color: var(--text); border: 1px solid var(--line);
+    border-radius: 5px; padding: 6px 10px; font: inherit; cursor: pointer;
+  }
+  button:hover { background: #30343f; }
+  button:disabled { opacity: .4; cursor: default; }
+  button.primary { background: var(--accent); color: #10131a; border-color: var(--accent); font-weight: 600; }
+  button.primary:hover { filter: brightness(1.08); }
+  button.mini { padding: 2px 7px; font-size: 12px; }
+  .buttons { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+
+  #drop {
+    border: 1px dashed var(--line); border-radius: 6px; padding: 14px;
+    text-align: center; color: var(--dim); cursor: pointer;
+  }
+  #drop.over { border-color: var(--accent); color: var(--accent); }
+  .samples { display: flex; gap: 6px; margin-top: 8px; }
+  .samples button { flex: 1 1 0; padding: 4px; font-size: 12px; }
+
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; padding: 4px 10px; }
+  .seg button[aria-pressed=true] { background: var(--accent); color: #10131a; font-weight: 600; }
+  label.check { color: var(--dim); display: flex; align-items: center; gap: 5px; cursor: pointer; margin: 6px 0; }
+  label.check[hidden] { display: none; }
+
+  /* the tile set: one row per type */
+  table.types { width: 100%; border-collapse: collapse; margin: 4px 0; }
+  table.types th { color: var(--dim); font-weight: normal; font-size: 11px; text-align: left; padding: 2px; }
+  table.types td { padding: 2px; vertical-align: middle; }
+  table.types tr.off td { opacity: .45; }
+  table.types tr.off td:first-child { opacity: 1; }
+  table.types input[type=text] { padding: 2px 4px; }
+  table.types input[type=number] { width: 58px; padding: 2px 4px; }
+  table.types input[type=color] { width: 30px; height: 22px; }
+  table.types .num { color: var(--dim); font-variant-numeric: tabular-nums; width: 20px; text-align: right; }
+  table.types button { padding: 1px 5px; font-size: 12px; }
+  table.types td:last-child { white-space: nowrap; }
+
+  /* the bill of materials */
+  table.bom { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  table.bom th { color: var(--dim); font-weight: normal; font-size: 11px; text-align: right; padding: 2px 3px; }
+  table.bom th:nth-child(-n+3) { text-align: left; }
+  table.bom td { padding: 2px 3px; text-align: right; border-top: 1px solid #ffffff14; }
+  table.bom td:nth-child(-n+3) { text-align: left; }
+  table.bom tfoot td { font-weight: 600; }
+  .sw { display: inline-block; width: 14px; height: 14px; border: 1px solid #0008; border-radius: 2px; vertical-align: middle; }
+
+  section.preview {
+    flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  }
+  .viewbar {
+    display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+    padding: 6px 10px; border-bottom: 1px solid var(--line); flex: 0 0 auto;
+  }
+  .viewbar .spacer { flex: 1 1 auto; }
+  .viewbar select { width: auto; }
+  .stage {
+    flex: 1 1 auto; min-height: 0; overflow: auto; padding: 14px; display: grid;
+    background: repeating-conic-gradient(#191b21 0% 25%, #1d1f26 0% 50%) 50% / 16px 16px;
+  }
+  .canvaswrap { margin: auto; box-shadow: 0 2px 18px #0008; line-height: 0; }
+  .canvaswrap canvas { display: block; cursor: crosshair; }
+
+  footer {
+    flex: 0 0 auto; border-top: 1px solid var(--line); padding: 6px 12px;
+    display: flex; gap: 18px; align-items: center; color: var(--dim);
+    font-variant-numeric: tabular-nums; font-size: 12px; flex-wrap: wrap;
+  }
+  footer b { color: var(--text); font-weight: 600; }
+  #status { margin-left: auto; }
+  .warn { color: var(--warn); }
+  footer b.warn { color: var(--warn); }
+  .bad { color: var(--bad); }
+  footer b.bad { color: var(--bad); }
+  .note { color: var(--dim); font-size: 11px; margin: 6px 0 0; }
+  footer .note { margin: 0; }
+
+  /* dialogs: the tile photo sampler and the print options */
+  dialog {
+    background: var(--panel); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px; max-width: min(960px, 96vw);
+  }
+  dialog::backdrop { background: #000a; }
+  dialog h2 { font-size: 14px; margin: 0 0 8px; }
+  #photoWrap { max-height: 62vh; overflow: auto; border: 1px solid #ffffff22; margin: 8px 0; line-height: 0; }
+  #photoCanvas { cursor: crosshair; max-width: none; }
+  .picked { display: flex; align-items: center; gap: 10px; }
+  .picked .big { width: 48px; height: 32px; border: 1px solid #000; border-radius: 4px; }
+  .picked label.check { white-space: nowrap; }
+
+  @media (max-width: 760px) {
+    html, body { height: auto; }
+    body { overflow: auto; }
+    main { flex-direction: column; }
+    aside {
+      order: 1; width: auto; flex: 0 0 auto;
+      border-right: 0; border-top: 1px solid var(--line); overflow-y: visible;
+    }
+    .stage { height: 60vh; min-height: 240px; }
+    .viewbar .spacer { display: none; }
+    .row label { flex: 0 0 92px; }
+    header { position: sticky; top: 0; z-index: 2; background: var(--bg); }
+    footer { gap: 6px 14px; }
+    #status { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Photo2Mosaic</h1>
+  <span class="sub">image + your tiles &rarr; a mosaic plan: colors, counts, sections and 1:1 templates</span>
+</header>
+
+<main>
+  <aside>
+    <details open>
+      <summary>Image</summary>
+      <div class="body">
+        <div id="drop">Drop an image, or click to choose</div>
+        <input type="file" id="file" accept="image/*" hidden>
+        <div class="samples">
+          <button data-sample="sphere">Sphere</button>
+          <button data-sample="rings">Rings</button>
+          <button data-sample="ramp">Ramp</button>
+          <button data-sample="rhino">Rhino</button>
+        </div>
+      </div>
+    </details>
+
+    <details>
+      <summary>Tone</summary>
+      <div class="body">
+        <div class="row">
+          <label for="gamma">Gamma</label>
+          <input type="range" id="gamma" min="0.4" max="3" step="0.05" value="1">
+          <span class="val" id="gammaVal">1.00</span>
+        </div>
+        <div class="row">
+          <label for="brightness">Brightness</label>
+          <input type="range" id="brightness" min="0.2" max="3" step="0.05" value="1">
+          <span class="val" id="brightnessVal">1.00</span>
+        </div>
+        <div class="row">
+          <label for="saturation">Saturation</label>
+          <input type="range" id="saturation" min="0" max="2" step="0.05" value="1">
+          <span class="val" id="saturationVal">1.00</span>
+        </div>
+        <p class="note">Applied to the image before anything else; the Source view shows the result.</p>
+      </div>
+    </details>
+
+    <details open>
+      <summary>Piece &amp; grout</summary>
+      <div class="body">
+        <div class="row">
+          <label>Units</label>
+          <div class="seg" id="unitSeg">
+            <button data-units="mm" aria-pressed="true">mm</button>
+            <button data-units="in" aria-pressed="false">inches</button>
+          </div>
+        </div>
+        <div class="row">
+          <label for="widthMm">Width</label>
+          <input type="number" id="widthMm" class="len" min="1" step="any" value="600">
+          <span class="unit u"></span>
+        </div>
+        <div class="row">
+          <label for="heightMm">Height</label>
+          <input type="number" id="heightMm" class="len" min="0" step="any" value="0">
+          <span class="unit u"></span>
+        </div>
+        <p class="note">Height 0 follows the image. A fixed height crops the image to cover the piece (it is never stretched).</p>
+        <div class="row">
+          <label for="grout">Grout width</label>
+          <input type="number" id="grout" class="len" min="0" step="any" value="3">
+          <span class="unit u"></span>
+        </div>
+        <div class="row">
+          <label for="edge">Edge gap</label>
+          <input type="number" id="edge" class="len" min="0" step="any" value="3">
+          <span class="unit u"></span>
+        </div>
+        <div class="row">
+          <label for="groutColor">Grout color</label>
+          <input type="color" id="groutColor" value="#b9b4aa">
+          <span class="unit" id="groutHex"></span>
+        </div>
+        <label class="check" title="match each tile together with the grout around it, as the eye mixes them from a distance">
+          <input type="checkbox" id="groutAware" checked> Match colors with the grout mixed in</label>
+        <div class="row">
+          <label for="sectionMm">Section size</label>
+          <input type="number" id="sectionMm" class="len" min="0" step="any" value="300">
+          <span class="unit u"></span>
+        </div>
+        <p class="note" id="pieceNote"></p>
+        <p class="note">Tiles are never cut: any that would cross the edge gap are left out, and the rest are centred. Sections are mesh sheets or templates laid one at a time (0 = one section); a seam always runs along the grout.</p>
+      </div>
+    </details>
+
+    <details open>
+      <summary>Tiles</summary>
+      <div class="body">
+        <div class="row">
+          <label for="shape">Shape</label>
+          <select id="shape">
+            <option value="square">Square</option>
+            <option value="hexagon">Hexagon</option>
+            <option value="circle">Circle (penny round)</option>
+            <option value="triangle">Triangle</option>
+          </select>
+        </div>
+        <p class="note" id="sizeMeans"></p>
+        <table class="types">
+          <thead><tr><th title="use this type">Use</th><th>#</th><th></th><th>Name</th><th>Size</th><th title="how many you have; blank = as many as needed">Count</th><th></th></tr></thead>
+          <tbody id="typeRows"></tbody>
+        </table>
+        <div class="buttons">
+          <button id="addType">+ Type</button>
+          <button id="samplePhoto" title="pick tile colors from a photo of your actual tiles">Sample from photo…</button>
+          <button id="loadSet">Load…</button>
+          <button id="saveSet">Save</button>
+          <input type="file" id="setFile" accept=".json,application/json" hidden>
+        </div>
+        <div class="row" id="stockRow" hidden>
+          <label for="stock">With counts</label>
+          <select id="stock">
+            <option value="optimal">Optimal (exact, no dither)</option>
+            <option value="greedy">Greedy (dithers)</option>
+          </select>
+        </div>
+        <p class="note">Count blank = as many as the plan needs. With counts, no type is used more than you have; anything short is placed in its nearest color and listed under To buy.</p>
+      </div>
+    </details>
+
+    <details open>
+      <summary>Layout</summary>
+      <div class="body">
+        <div class="row">
+          <label for="method">Method</label>
+          <select id="method"></select>
+        </div>
+        <p class="note" id="methodBlurb"></p>
+        <div id="methodParams"></div>
+      </div>
+    </details>
+
+    <details open>
+      <summary>Plan</summary>
+      <div class="body">
+        <table class="bom" id="bom"></table>
+        <p class="note" id="groutNote"></p>
+        <div class="row">
+          <label for="overage">Overage</label>
+          <input type="number" id="overage" min="0" max="100" step="1" value="10">
+          <span class="unit">% for breakage</span>
+        </div>
+        <div class="row">
+          <label for="thickness">Tile thickness</label>
+          <input type="number" id="thickness" class="len" min="0" step="any" value="4">
+          <span class="unit u"></span>
+        </div>
+        <div class="buttons">
+          <button class="primary" id="printPlan" title="a printable page: summary, BOM, build order, number maps and 1:1 templates; save it as PDF from the print dialog">Print / PDF…</button>
+          <button id="exportSections" title="one 1:1 SVG template per section">Section SVGs</button>
+          <button id="exportPiece" title="the whole piece in color, at true size">Piece SVG</button>
+          <button id="exportCsv">BOM CSV</button>
+          <button id="exportJson" title="the whole plan: every tile's position, shape and type">Plan JSON</button>
+          <button id="exportPng">PNG</button>
+        </div>
+      </div>
+    </details>
+  </aside>
+
+  <section class="preview">
+    <div class="viewbar">
+      <div class="seg" id="viewSeg">
+        <button data-view="mosaic" aria-pressed="true">Mosaic</button>
+        <button data-view="numbers" aria-pressed="false">Numbers</button>
+        <button data-view="source" aria-pressed="false">Source</button>
+        <button data-view="diff" aria-pressed="false">Difference</button>
+      </div>
+      <label class="check"><input type="checkbox" id="showSections"> Sections</label>
+      <label class="check">Zoom <select id="zoom">
+        <option value="1">Fit</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option>
+      </select></label>
+      <div class="spacer"></div>
+      <span id="hint" class="note"></span>
+    </div>
+    <div class="stage" id="stage">
+      <div class="canvaswrap" id="wrap"><canvas id="view"></canvas></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span>tiles <b id="statTiles">—</b></span>
+  <span>piece <b id="statPiece">—</b></span>
+  <span>sections <b id="statSections">—</b></span>
+  <span title="mean ΔE (OKLab × 100) between the image and each tile as seen with its grout; under ~5 is hard to tell apart">mean ΔE <b id="statMean">—</b></span>
+  <span title="95% of tiles are within this ΔE of the image">95% ΔE <b id="statP95">—</b></span>
+  <span title="tiles placed beyond the stock you entered">beyond stock <b id="statOver">—</b></span>
+  <span id="methodNote" class="note"></span>
+  <span id="status">idle</span>
+</footer>
+
+<dialog id="photoDlg">
+  <h2>Sample tile colors from a photo</h2>
+  <p class="note">Photograph your tiles in the light the mosaic will be seen in, then click on a tile. The color is averaged over a small disc, in linear light.</p>
+  <div class="buttons">
+    <button id="photoLoad">Load photo…</button>
+    <input type="file" id="photoFile" accept="image/*" hidden>
+    <label class="check">Radius <input type="range" id="photoRadius" min="1" max="30" step="1" value="6"> <span id="photoRadiusVal"></span> px</label>
+  </div>
+  <div id="photoWrap"><canvas id="photoCanvas" width="10" height="10"></canvas></div>
+  <div class="picked">
+    <span class="big" id="photoSwatch"></span><span id="photoHex">click a tile</span>
+    <label class="check">Apply to <select id="photoTarget"></select></label>
+    <button id="photoApply" disabled>Apply</button>
+    <button id="photoAdd" disabled>Add as new type</button>
+    <span class="spacer" style="flex:1"></span>
+    <button id="photoClose">Done</button>
+  </div>
+</dialog>
+
+<dialog id="printDlg">
+  <h2>Printable plan</h2>
+  <div class="row"><label for="paper">Paper</label>
+    <select id="paper"><option value="letter">Letter</option><option value="a4">A4</option></select></div>
+  <label class="check"><input type="checkbox" id="pSummary" checked> Summary, BOM and build order</label>
+  <label class="check"><input type="checkbox" id="pMaps"> Number map per section (scaled to a page)</label>
+  <label class="check"><input type="checkbox" id="pTemplates" checked> 1:1 templates (split across pages if needed)</label>
+  <label class="check"><input type="checkbox" id="pMirror"> Mirror for the face-down (indirect) method</label>
+  <p class="note" id="printNote"></p>
+  <div class="buttons"><button class="primary" id="printGo">Open printable page</button><button id="printClose">Cancel</button></div>
+</dialog>
+
+<script>
+  // A CLASSIC script, deliberately: it still runs when the module graph does
+  // not. Opened from the filesystem the app's imports are CORS-blocked before
+  // any of its code executes, so the UI renders but nothing ever responds.
+  if (location.protocol === 'file:') {
+    var b = document.createElement('div');
+    b.style.cssText = 'position:fixed;inset:0;z-index:99;background:#fff;color:#222;' +
+      'font:14px/1.6 system-ui,sans-serif;padding:40px;max-width:640px;margin:auto;height:max-content';
+    b.innerHTML =
+      '<h2>This page has to be served over HTTP</h2>' +
+      '<p>Browsers block ES module imports from <code>file://</code>, so the app cannot ' +
+      'load its code. No install needed — run the bundled server from this folder:</p>' +
+      '<pre style="background:#f4f4f4;padding:10px">powershell -ExecutionPolicy Bypass -File serve.ps1</pre>' +
+      '<p>then open <a href="http://localhost:8080/">http://localhost:8080/</a>. ' +
+      'Any other static server works too.</p>';
+    document.body.appendChild(b);
+  }
+</script>
+<script type="module" src="./src/app.js"></script>
+</body>
+</html>

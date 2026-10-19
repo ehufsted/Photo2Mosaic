@@ -1,0 +1,44 @@
+// The ordered section list. Order is part of the contract: the transcript is
+// diffed between runs, so a reordering reads as a change.
+
+import { reset, say, getTally } from './runner.js';
+import * as geom from './core.geom.js';
+import * as color from './core.color.js';
+import * as lattice from './core.lattice.js';
+import * as sample from './core.sample.js';
+import * as assign from './core.assign.js';
+import * as tiles from './core.tiles.js';
+import * as mixed from './method.mixed.js';
+import * as sections from './core.sections.js';
+import * as bom from './core.bom.js';
+import * as svg from './core.svg.js';
+import * as pipeline from './pipeline.js';
+
+export const SECTIONS = [
+  ['core.geom', geom],
+  ['core.color', color],
+  ['core.lattice', lattice],
+  ['core.sample', sample],
+  ['core.assign', assign],
+  ['core.tiles', tiles],
+  ['method.mixed', mixed],
+  ['core.sections', sections],
+  ['core.bom', bom],
+  ['core.svg', svg],
+  ['pipeline', pipeline],
+];
+
+/** Headless: run every section (or those named) synchronously. */
+export function runAll(only = null) {
+  reset();
+  for (const [name, mod] of SECTIONS) {
+    if (only && !only.includes(name)) continue;
+    mod.run();
+  }
+  summary();
+}
+
+export function summary() {
+  const t = getTally();
+  say(`<h2>Summary</h2><p class="${t.fail ? 'fail' : 'pass'}">${t.pass} passed, ${t.fail} failed</p>`);
+}
