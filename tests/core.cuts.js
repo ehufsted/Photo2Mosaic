@@ -5,6 +5,7 @@ import { defaultsFor } from '../src/methods/index.js';
 import { makeSampler } from '../src/core/sample.js';
 import { pieceGeometry } from '../src/core/units.js';
 import { area, inside, bbox } from '../src/core/geom.js';
+import { lattice } from '../src/core/lattice.js';
 import { runPipeline } from '../src/pipeline.js';
 import { assign } from '../src/core/assign.js';
 import { sectionSVG } from '../src/core/svg.js';
@@ -87,6 +88,32 @@ export function run() {
   }
   check('dithered, with cuts free: no cut tile has two halves of one color (they are put back whole)', [...byCell.values()].every((ts) => ts.length !== 2 || ts[0] !== ts[1]) &&
     dith.tiles.some((t) => t.cut), `${dith.tiles.filter((t) => t.cut).length} halves; ${dith.notes.find((n) => /put back whole/.test(n)) || 'none put back'}`);
+
+  // border halves: a strip of straight halves where half a pitch is left over
+  const P = s10 + g, e = 2;
+  let worstMargin = 0, stripOk = true, gapsOk = true, sizesOk = true;
+  for (let W = 100; W <= 112.01; W += 0.5) {
+    const Lb = lattice('square', s10, g, W, 80, e, { borderHalves: true });
+    const leftover = W - 2 * e + g - Math.floor((W - 2 * e + g) / P) * P;
+    const strip = Lb.cells.some((c) => c.cut && c.col === Math.floor((W - 2 * e + g) / P));
+    if (strip !== leftover >= P / 2 - 1e-9) stripOk = false;
+    worstMargin = Math.max(worstMargin, Lb.margins.x - e);
+    const ts = Lb.cells.map((c) => ({ ...c.tile, cx: c.cx, cy: c.cy }));
+    if (Math.abs(tileGaps(ts, 3 * P).min - g) > 1e-6) gapsOk = false;
+    for (const c of Lb.cells.filter((q) => q.cut)) {
+      const b = bbox(c.tile.pts), w = b.x1 - b.x0, h = b.y1 - b.y0;
+      if (Math.abs(Math.min(w, h) - (s10 - g) / 2) > 1e-6 || Math.abs(Math.max(w, h) - s10) > 1e-6) sizesOk = false;
+    }
+  }
+  check('border halves: a strip exactly where half a pitch or more is left over', stripOk);
+  check('border halves: the margin is never more than a quarter pitch beyond the edge gap', worstMargin <= P / 4 + 1e-9, `worst ${num(worstMargin, 3)} mm beyond the edge gap (P/4 = ${P / 4})`);
+  check('border halves: the closest pieces are still the grout apart, and each half is (s − g)/2 × s', gapsOk && sizesOk);
+  const Lm = lattice('square', s10, g, 106, 106, e, { borderHalves: true });
+  check('border halves on both sides of a corner: the corner stays empty (no quarter tiles)', Lm.cells.filter((c) => c.cut).length === 2 * Math.floor((106 - 2 * e + g) / P) &&
+    !Lm.cells.some((c) => c.cut && c.row === Math.floor((106 - 2 * e + g) / P) && c.col === Math.floor((106 - 2 * e + g) / P)));
+  const pb = runPipeline(flatRGBA(212, 160, [21, 21, 21]), { ...plain, widthMm: 106, tiles: tileSet(BW, 10), groutAware: false }, 'lattice', { ...defaultsFor(latticeMethod), borderHalves: true, dither: 0 });
+  const strips = pb.tiles.filter((t) => t.cut === 'straight').length;
+  check('border halves through the pipeline: the BOM cuts one tile per two halves', strips > 0 && pb.bom.cutStraight === Math.ceil(strips / 2), `${strips} halves, ${pb.bom.cutStraight} tiles cut`);
 
   // stock: greedy counts a half as half a tile
   const cells = [0, 1, 2, 3].map(() => ({ target: [0, 0, 0], groutFrac: 0, sizeIdx: 0, area: 1, units: 0.5 }));

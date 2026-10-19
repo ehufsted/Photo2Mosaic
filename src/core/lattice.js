@@ -71,7 +71,7 @@ export function lattice(shape, s, g, W, H, edge, opts = {}) {
   const est = (Wi * Hi) / cellArea(shape, s, g);
   if (est > 1.5 * MAX_TILES) throw tooMany(Math.round(est), true);
 
-  const raw = shape === 'square' ? squares(s, g, Wi, Hi, !!opts.bond)
+  const raw = shape === 'square' ? squares(s, g, Wi, Hi, !!opts.bond, !!opts.borderHalves && !opts.bond)
     : shape === 'triangle' ? triangles(s, g, Wi, Hi)
     : hexes(shape, s, g, Wi, Hi);
 
@@ -101,11 +101,28 @@ export function lattice(shape, s, g, W, H, edge, opts = {}) {
   };
 }
 
-function squares(s, g, Wi, Hi, bond) {
+/**
+ * BORDER HALVES (aligned grid only): untrimmed tiles leave up to a pitch of the
+ * width unused, split between the two sides. Where at least half a pitch is
+ * left, a column of straight halves (cut tiles, core/cuts.js's shape: a
+ * half-width cell inset by grout/2, so (s − g)/2 × s) goes along the right, and
+ * likewise a row along the bottom; the whole field is centred as before, so the
+ * margin is at most the edge gap plus a quarter pitch instead of a half. The
+ * corner, which would need a quarter tile, stays empty.
+ */
+function squares(s, g, Wi, Hi, bond, borderHalves = false) {
   const p = s + g;
   const rows = Math.floor((Hi + g) / p);
   const cols = Math.floor((Wi + g) / p);
   const cells = [];
+  const extraCol = borderHalves && Wi + g - cols * p >= p / 2 - 1e-9;
+  const extraRow = borderHalves && Hi + g - rows * p >= p / 2 - 1e-9;
+  const halfCell = (row, col, x0, y0, x1, y1) => {
+    const cell = rect(x0, y0, x1, y1);
+    return { row, col, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, cell, cut: 'straight', tile: { kind: 'poly', pts: inset(cell, g / 2) } };
+  };
+  if (extraCol) for (let r = 0; r < rows; r++) cells.push(halfCell(r, cols, cols * p - g / 2, r * p - g / 2, cols * p - g / 2 + p / 2, r * p - g / 2 + p));
+  if (extraRow) for (let c = 0; c < cols; c++) cells.push(halfCell(rows, c, c * p - g / 2, rows * p - g / 2, c * p - g / 2 + p, rows * p - g / 2 + p / 2));
   for (let r = 0; r < rows; r++) {
     const off = bond && r % 2 ? p / 2 : 0;
     for (let c = 0; c < cols; c++) {

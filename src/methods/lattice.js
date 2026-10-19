@@ -25,6 +25,10 @@ export const CUT = {
 // mean ΔE on the rhino (600 mm, 20 mm tiles) at cost none / 0 / 1 / 2 / 3:
 // 0 cuts 5.92 · 131 cuts 4.95 · 69 5.27 · 24 5.63 · 7 5.82 (the sphere and rings
 // samples alike), so 1 takes about two thirds of the gain for half the cuts.
+export const BORDER = {
+  key: 'borderHalves', label: 'Half tiles along the border', type: 'checkbox', def: false,
+  hint: 'where at least half a pitch of the piece is left over, fill it with a strip of straight halves', when: (p, env) => env.shape === 'square' && !p.bond,
+};
 export const CUT_COST = {
   key: 'cutCost', label: 'Cut cost', type: 'range', min: 0, max: 10, step: 0.25, def: 1, unit: 'ΔE', dp: 2,
   hint: 'a tile is cut only where cutting lowers its color error by more than this', when: (p, env) => env.shape === 'square' && p.cuts,
@@ -42,12 +46,12 @@ export default {
   id: 'lattice',
   label: 'Regular lattice',
   blurb: 'One tile size on the shape\'s own lattice, every grout line the same width. Colors are matched per tile; dither spreads the error to neighbours, so a small palette reads as more colors from a distance.',
-  params: [BOND, CUT, CUT_COST, DITHER],
+  params: [BOND, CUT, CUT_COST, BORDER, DITHER],
   layout(ctx) {
     const { s, params, W, H, shape, sizes } = ctx;
     const size = sizes[0];
     const bond = shape === 'square' && !!params.bond;
-    const lat = lattice(shape, size, s.grout, W, H, s.edge, { bond });
+    const lat = lattice(shape, size, s.grout, W, H, s.edge, { bond, borderHalves: !!params.borderHalves });
     const notes = [];
     if (sizes.length > 1) {
       const len = (v) => lenText(v, s.units);
@@ -61,7 +65,7 @@ export default {
 export function fromLattice(lat, s, offsetRows, notes = []) {
   const sections = sectionGrid(lat, s.sectionMm, offsetRows);
   const tiles = lat.cells.map((c, i) => ({
-    ...c.tile, cell: c.cell, cx: c.cx, cy: c.cy, size: lat.size, sizeIdx: 0,
+    ...c.tile, cell: c.cell, cx: c.cx, cy: c.cy, size: lat.size, sizeIdx: 0, ...(c.cut ? { cut: c.cut } : {}),
     row: c.row, base: [i], sec: sections.secOf[i],
   }));
   return { tiles, nbrs: lat.nbrs, order: serpentine(tiles), sections, notes, lattice: lat };
