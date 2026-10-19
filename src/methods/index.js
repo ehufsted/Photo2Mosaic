@@ -27,8 +27,9 @@
 import latticeMethod from './lattice.js';
 import mixed from './mixed.js';
 import andamento from './andamento.js';
+import flowLines from './flowLines.js';
 
-export const METHODS = [latticeMethod, mixed, andamento];
+export const METHODS = [latticeMethod, mixed, andamento, flowLines];
 
 export const byId = (id) => METHODS.find((m) => m.id === id) || METHODS[0];
 

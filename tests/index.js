@@ -16,6 +16,7 @@ import * as assign from './core.assign.js';
 import * as tiles from './core.tiles.js';
 import * as mixed from './method.mixed.js';
 import * as andamentoT from './method.andamento.js';
+import * as flowT from './method.flowLines.js';
 import * as sections from './core.sections.js';
 import * as bom from './core.bom.js';
 import * as svg from './core.svg.js';
@@ -36,6 +37,7 @@ export const SECTIONS = [
   ['core.tiles', tiles],
   ['method.mixed', mixed],
   ['method.andamento', andamentoT],
+  ['method.flowLines', flowT],
   ['core.sections', sections],
   ['core.bom', bom],
   ['core.svg', svg],
