@@ -684,14 +684,16 @@ function renderBom() {
   const b = plan.bom;
   // names from the plan itself: its type indices may not match the tile set
   // being edited (a type deleted since, a rerun still pending or failed)
+  const cuts = b.cutDiag + b.cutStraight > 0;
+  const cutCell = (r) => (cuts ? `<td title="tiles to cut: diagonally / straight across">${r.cutDiag || r.cutStraight ? `${r.cutDiag}◩ ${r.cutStraight}◫` : ''}</td>` : '');
   const rows = b.rows.map((r) => {
     const name = r.name;
     return `<tr><td>${r.num}</td><td><span class="sw" style="background:${r.hex}"></span></td><td>${escapeHtml(name)}</td>` +
-      `<td>${r.placed}</td><td>${r.withOverage}</td><td>${r.stock ?? '—'}</td>` +
+      `<td>${r.placed}</td>${cutCell(r)}<td>${r.withOverage}</td><td>${r.stock ?? '—'}</td>` +
       `<td class="${r.stock !== null && r.toBuy ? 'bad' : ''}">${r.toBuy}</td></tr>`;
   }).join('');
-  $('bom').innerHTML = '<thead><tr><th>#</th><th></th><th>Tile</th><th>Placed</th><th>+ over</th><th>Stock</th><th>To buy</th></tr></thead>' +
-    `<tbody>${rows}</tbody><tfoot><tr><td></td><td></td><td>Total</td><td>${b.total}</td><td>${b.totalWithOverage}</td><td></td><td>${b.totalToBuy}</td></tr></tfoot>`;
+  $('bom').innerHTML = `<thead><tr><th>#</th><th></th><th>Tile</th><th>Tiles</th>${cuts ? '<th title="tiles to cut: diagonally / straight across">Cut</th>' : ''}<th>+ over</th><th>Stock</th><th>To buy</th></tr></thead>` +
+    `<tbody>${rows}</tbody><tfoot><tr><td></td><td></td><td>Total</td><td>${b.total}</td>${cuts ? `<td>${b.cutDiag}◩ ${b.cutStraight}◫</td>` : ''}<td>${b.totalWithOverage}</td><td></td><td>${b.totalToBuy}</td></tr></tfoot>`;
   $('groutNote').textContent = `Grout: about ${areaText(b.groutArea, state.units)}, ${volumeText(b.groutVolume, state.units)} at the tile thickness. ` +
     `Tiles cover ${(100 * plan.stats.coverage).toFixed(0)}% of the piece.`;
 }

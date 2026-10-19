@@ -38,7 +38,11 @@
 //             overflow cells are flagged, and the BOM lists them as to buy.
 //
 //   greedy    counts set, dithered: as nearest, but a type that has run out is
-//             no longer offered. Order-dependent (the last cells get what is
+//             no longer offered. A half tile (core/cuts.js) uses half a tile of
+//             stock, exactly. (The optimal assignment counts each piece as one
+//             tile against the stock: a flow with pieces of two sizes is no
+//             longer a plain transportation problem. So with halves it never
+//             exceeds the stock but may leave some unused.) Order-dependent (the last cells get what is
 //             left) but it dithers, which suits a palette that cannot reach the
 //             image directly.
 
@@ -133,12 +137,12 @@ function diffuse(cells, types, allowed, cost, look, type, over, targetLab, opts,
     for (const t of allowed(i)) {
       const c = cost(i, t, adj, 0);
       if (c < anyC) { anyC = c; any = t; }
-      if ((!stocked || left[t] > 0) && c < bestC) { bestC = c; best = t; }
+      if ((!stocked || left[t] >= (cells[i].units ?? 1) - 1e-9) && c < bestC) { bestC = c; best = t; }
     }
     if (best < 0) { best = any; over[i] = any >= 0 ? 1 : 0; }
     if (best < 0) continue;            // no type of this size at all
     type[i] = best;
-    if (stocked && left[best] > 0) left[best]--;
+    if (stocked && left[best] >= (cells[i].units ?? 1) - 1e-9) left[best] -= cells[i].units ?? 1;
     if (!strength) continue;
     const ns = (nbrs[i] || []).filter((j) => !seen[j]);
     if (!ns.length) continue;

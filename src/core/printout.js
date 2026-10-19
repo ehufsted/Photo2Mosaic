@@ -61,9 +61,12 @@ export function planHTML(plan, opts = {}) {
   if (opts.summary !== false) {
     const b = plan.bom;
     const sizes = [...new Set(plan.tiles.map((t) => t.size))].sort((a, c) => a - c);
+    const cuts = b.cutDiag + b.cutStraight > 0;
     const legend = b.rows.map((r) => `<tr><td class="num">${r.num}</td>` +
       `<td><span class="sw" style="background:${r.hex}"></span></td><td>${escapeXml(r.name)}</td>` +
-      `<td>${L(r.size)}</td><td class="n">${r.placed}</td><td class="n">${r.withOverage}</td>` +
+      `<td>${L(r.size)}</td><td class="n">${r.placed}</td>` +
+      (cuts ? `<td class="n">${r.cutDiag ? `${r.cutDiag} diag.` : ''}${r.cutDiag && r.cutStraight ? ', ' : ''}${r.cutStraight ? `${r.cutStraight} str.` : ''}</td>` : '') +
+      `<td class="n">${r.withOverage}</td>` +
       `<td class="n">${r.stock ?? '—'}</td><td class="n${r.toBuy && r.stock !== null ? ' warn' : ''}">${r.toBuy}</td></tr>`).join('');
     const order = b.sections.map((s) => `<li><b>${s.label}</b> — ${s.total} tiles: ` +
       s.counts.map(([t, n]) => `#${plan.types[t].num}&times;${n}`).join(', ') + '</li>').join('');
@@ -73,10 +76,11 @@ export function planHTML(plan, opts = {}) {
         `(${sizes.map((v) => L(v)).join(', ')} ${units} ${SIZE_MEANS[plan.shape]}) · grout ${L(plan.grout.width, 2)} ${units} ` +
         `<span class="sw" style="background:${plan.grout.hex}"></span> ${plan.grout.hex}</p>`,
       opts.previewURL ? `<img class="preview" src="${opts.previewURL}" alt="preview">` : '',
-      `<table class="bom"><thead><tr><th>#</th><th></th><th>Tile</th><th>Size (${units})</th><th>Placed</th>` +
+      `<table class="bom"><thead><tr><th>#</th><th></th><th>Tile</th><th>Size (${units})</th><th>Tiles</th>${cuts ? '<th>To cut</th>' : ''}` +
         '<th>+ overage</th><th>Stock</th><th>To buy</th></tr></thead>' +
-        `<tbody>${legend}</tbody><tfoot><tr><td></td><td></td><td>Total</td><td></td><td class="n">${b.total}</td>` +
+        `<tbody>${legend}</tbody><tfoot><tr><td></td><td></td><td>Total</td><td></td><td class="n">${b.total}</td>${cuts ? `<td class="n">${b.cutDiag + b.cutStraight}</td>` : ''}` +
         `<td class="n">${b.totalWithOverage}</td><td></td><td class="n">${b.totalToBuy}</td></tr></tfoot></table>`,
+      cuts ? `<p><b>Cut tiles:</b> ${b.cutDiag} diagonally, ${b.cutStraight} straight across, two halves from each. Every cut line is a grout joint, so nip each half to size: a diagonal half's legs are ${L(sizes[0] - (Math.SQRT2 / 2) * plan.grout.width, 1)} ${units}, a straight half ${L(sizes[0], 1)} × ${L((sizes[0] - plan.grout.width) / 2, 1)} ${units} (for ${L(sizes[0], 1)} ${units} tiles). The templates show every piece at its true size.</p>` : '',
       `<p>Grout: about ${areaText(b.groutArea, units)}, ${volumeText(b.groutVolume, units)} at the tile thickness (mix extra).</p>`,
       `<h2>Build order</h2>${sectionOverview(plan)}<ol class="order">${order}</ol>`,
     ].join(''));

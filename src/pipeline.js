@@ -19,7 +19,7 @@
 import { DEFAULTS, applyTone, pieceGeometry } from './core/units.js';
 import { makeSampler } from './core/sample.js';
 import { assign } from './core/assign.js';
-import { hexToLinear, linearToHex } from './core/color.js';
+import { hexToLinear, linearToHex, rgbToOKLab, mixLinear, deltaE } from './core/color.js';
 import { sizesInUse, sizeIndex, hasLimits } from './core/tiles.js';
 import { area } from './core/geom.js';
 import { bom } from './core/bom.js';
@@ -60,7 +60,7 @@ export function runPipeline(rgba, settings, methodId, params, opts = {}) {
   const cells = lay.tiles.map((t) => {
     const cellA = area(t.cell);
     const tileA = t.kind === 'circle' ? Math.PI * t.r * t.r : area(t.pts);
-    return { target: sampler.mean(t.cell), groutFrac: Math.max(0, 1 - tileA / cellA), sizeIdx: t.sizeIdx, area: cellA, tileA };
+    return { target: sampler.mean(t.cell), groutFrac: Math.max(0, 1 - tileA / cellA), sizeIdx: t.sizeIdx, area: cellA, tileA, units: t.cut ? 0.5 : 1 };
   });
   // the types the assignment may use: in use, and of a size the layout laid
   const live = [];
@@ -74,11 +74,13 @@ export function runPipeline(rgba, settings, methodId, params, opts = {}) {
     mode: s.stock, dither: params.dither ?? 0, order: lay.order, nbrs: lay.nbrs,
   });
 
-  const tiles = lay.tiles.map((t, i) => {
+  let tiles = lay.tiles.map((t, i) => {
     const out = t.kind === 'circle'
       ? { kind: 'circle', cx: t.cx, cy: t.cy, r: t.r }
       : { kind: 'poly', pts: t.pts.map(round4), cx: t.cx, cy: t.cy };
     out.size = t.size;
+    out.cut = t.cut || null;
+    if (t.parent !== undefined) out.parent = t.parent;   // the halves of one cut tile share it
     out.t = res.type[i] >= 0 ? live[res.type[i]].k : -1;
     out.over = res.over[i];
     out.dE = res.dE[i];
@@ -87,15 +89,20 @@ export function runPipeline(rgba, settings, methodId, params, opts = {}) {
     return out;
   });
 
+  // cut tiles whose halves came out one color are put back whole (core/cuts.js)
+  const rj = rejoin(tiles, lay.tiles, cells, live, res, s);
+  tiles = rj.tiles;
+
   const sections = lay.sections.sections.map((sec) => ({ ...sec, tiles: [] }));
   tiles.forEach((t, i) => sections[t.sec].tiles.push(i));
 
   // stats: ΔE of each cell as seen (tile + grout) against the image there
-  const dE = Array.from(res.dE).filter((v) => isFinite(v)).sort((a, b) => a - b);
+  const dE = tiles.map((t) => t.dE).filter((v) => isFinite(v)).sort((a, b) => a - b);
   const q = (p) => (dE.length ? dE[Math.min(dE.length - 1, Math.floor(p * dE.length))] : NaN);
-  const overCount = res.over.reduce((a, v) => a + v, 0);
-  const tileArea = cells.reduce((a, c) => a + c.tileA, 0);
+  const overCount = tiles.reduce((a, t) => a + (t.over ? 1 : 0), 0);
+  const tileArea = tiles.reduce((a, t) => a + (t.kind === 'circle' ? Math.PI * t.r * t.r : area(t.pts)), 0);
   const notes = lay.notes.slice();
+  if (rj.rejoined) notes.push(`${rj.rejoined} of those put back whole: dithering gave both halves one color`);
   if (overCount) notes.push(`${overCount} tiles beyond the stock on hand (marked in the BOM as to buy)`);
   const reachNote = (n, what, fix) => n > 0.03 * N &&
     notes.push(`${Math.round((100 * n) / N)}% of tiles are ${what} than any tile can look${s.groutAware !== false ? ' with this grout' : ''} — ${fix}`);
@@ -117,7 +124,7 @@ export function runPipeline(rgba, settings, methodId, params, opts = {}) {
     sectionGrid: { nx: lay.sections.nx, ny: lay.sections.ny, cols: lay.sections.cols, rows: lay.sections.rows },
     notes,
     stats: {
-      tiles: N,
+      tiles: tiles.length,
       meanDE: dE.reduce((a, v) => a + v, 0) / (dE.length || 1),
       p95DE: q(0.95),
       maxDE: dE.length ? dE[dE.length - 1] : NaN,
@@ -142,3 +149,44 @@ export function runPipeline(rgba, settings, methodId, params, opts = {}) {
 }
 
 const round4 = (v) => Math.round(v * 1e4) / 1e4;
+
+/**
+ * Put back whole the cut tiles whose halves were given one color: two halves of
+ * one color are just a whole tile with an extra grout line and a cut to make.
+ * The whole tile's target is the area-weighted mean of its halves' (linear), and
+ * its ΔE is measured on the whole tile as seen with its own grout.
+ */
+function rejoin(tiles, layTiles, cells, live, res, s) {
+  const groups = new Map();
+  layTiles.forEach((t, i) => {
+    if (t.parent === undefined) return;
+    if (!groups.has(t.parent)) groups.set(t.parent, []);
+    groups.get(t.parent).push(i);
+  });
+  const drop = new Set(), add = [];
+  const grout = hexToLinear(s.groutColor);
+  for (const idx of groups.values()) {
+    const ty = res.type[idx[0]];
+    if (ty < 0 || !idx.every((i) => res.type[i] === ty)) continue;
+    const w = layTiles[idx[0]].whole;
+    const cA = idx.reduce((u, i) => u + cells[i].area, 0);
+    const mean = [0, 1, 2].map((c) => idx.reduce((u, i) => u + cells[i].target[c] * cells[i].area, 0) / cA);
+    const gf = s.groutAware !== false ? Math.max(0, 1 - area(w.pts) / area(w.cell)) : 0;
+    const look = rgbToOKLab(...mixLinear(live[ty].rgb, grout, gf)), want = rgbToOKLab(...mean);
+    const t0 = tiles[idx[0]];
+    for (const i of idx) drop.add(i);
+    add.push({
+      kind: 'poly', pts: w.pts.map(round4), cx: idx.reduce((u, i) => u + tiles[i].cx, 0) / idx.length, cy: idx.reduce((u, i) => u + tiles[i].cy, 0) / idx.length,
+      size: t0.size, cut: null, t: t0.t, over: idx.some((i) => tiles[i].over) ? 1 : 0, dE: deltaE(look, want), sec: t0.sec, target: linearToHex(mean),
+      at: idx[0],
+    });
+  }
+  if (!drop.size) return { tiles, rejoined: 0 };
+  // keep the order: a rejoined tile takes its first half's place
+  const byFirst = new Map(add.map((t) => [t.at, t]));
+  const out = [];
+  tiles.forEach((t, i) => {
+    if (byFirst.has(i)) { const m = byFirst.get(i); delete m.at; out.push(m); } else if (!drop.has(i)) out.push(t);
+  });
+  return { tiles: out, rejoined: add.length };
+}

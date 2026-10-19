@@ -33,7 +33,7 @@ import { lattice } from '../core/lattice.js';
 import { sectionGrid } from '../core/sections.js';
 import { inset, rect, orient, area } from '../core/geom.js';
 import { rgbToOKLab, deltaE, hexToLinear, mixLinear } from '../core/color.js';
-import { fromLattice, serpentine, DITHER } from './lattice.js';
+import { fromLattice, serpentine, DITHER, CUT, CUT_COST, withCuts } from './lattice.js';
 import { sizeIndex } from '../core/tiles.js';
 import { lenText } from '../core/units.js';
 
@@ -68,7 +68,7 @@ export default {
       key: 'slack', label: 'Color slack', type: 'range', min: 0, max: 20, step: 0.5, def: 3, unit: 'ΔE', dp: 1,
       hint: 'how much worse the best large color may match a flat area than the best small color would',
     },
-    DITHER,
+    CUT, CUT_COST, DITHER,
   ],
   layout(ctx) {
     const { s, params, W, H, shape, sizes, sampler } = ctx;
@@ -83,7 +83,7 @@ export default {
     }
     if (sizes.length < 2) {
       notes.push('only one size in use, so this is a regular lattice');
-      return fromLattice(lat, s, false, notes);
+      return withCuts(fromLattice(lat, s, false, notes), ctx);
     }
     const sections = sectionGrid(lat, s.sectionMm, false);
     const cells = lat.cells;
@@ -155,7 +155,7 @@ export default {
       for (const i of t.base) for (const j of lat.nbrs[i]) if (tileOf[j] !== k) set.add(tileOf[j]);
       return [...set].sort((a, b) => a - b);
     });
-    return { tiles, nbrs, order: serpentine(tiles), sections, notes, lattice: lat };
+    return withCuts({ tiles, nbrs, order: serpentine(tiles), sections, notes, lattice: lat }, ctx);
   },
 };
 
