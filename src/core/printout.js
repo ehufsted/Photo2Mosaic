@@ -72,7 +72,8 @@ export function planHTML(plan, opts = {}) {
       s.counts.map(([t, n]) => `#${plan.types[t].num}&times;${n}`).join(', ') + '</li>').join('');
     page(`${title} — summary`, [
       `<h1>${escapeXml(title)}</h1>`,
-      `<p>${L(plan.piece.W, 1)} &times; ${L(plan.piece.H, 1)} ${units} · ${plan.stats.tiles.toLocaleString()} ${plan.shape} tiles ` +
+      `<p>${L(plan.piece.W, 1)} &times; ${L(plan.piece.H, 1)} ${units} · ${b.total.toLocaleString()} ${plan.shape} tiles` +
+        (b.pieces !== b.total ? ` (${b.pieces.toLocaleString()} pieces, halves included)` : '') + ' ' +
         `(${sizes.map((v) => L(v)).join(', ')} ${units} ${SIZE_MEANS[plan.shape]}) · grout ${L(plan.grout.width, 2)} ${units} ` +
         `<span class="sw" style="background:${plan.grout.hex}"></span> ${plan.grout.hex}</p>`,
       opts.previewURL ? `<img class="preview" src="${opts.previewURL}" alt="preview">` : '',

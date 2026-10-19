@@ -127,6 +127,36 @@ an orbit twice) and constant spacing. Two constants were set by measurement:
   shading, and a clean vignette steered 93% of the backdrop's lines into its
   contours. Noise alone never did: smoothed, it has no direction.
 
+## Cut tiles
+
+- **A half is its half-cell inset by grout/2**, the same rule as a whole tile,
+  so a cut is a full grout joint and every grout argument (and the harness's
+  exact-gap checks) holds unchanged. Diagonal half: legs s − 0.71·g; straight
+  half: s × (s − g)/2.
+- **Splitting decides geometry, not colors.** core/cuts.js compares the whole
+  tile with its four splits using each part's nearest color as seen with its
+  grout; the parts then go through the pipeline like any tiles. A split counts
+  only if its halves' nearest colors differ: a cut adds a grout line, which over
+  light grout alone made pale areas match better and cut tiles into two halves
+  of one color. If dithering still gives both halves one color, the pipeline
+  puts the whole tile back (pieces carry `parent` and `whole`).
+- **Cut cost defaults to 1 ΔE**, measured: per-tile gains above 2 are rare; on
+  the rhino, costs none / 0 / 1 / 2 / 3 gave 0 / 131 / 69 / 24 / 7 cuts and mean
+  ΔE 5.92 / 4.95 / 5.27 / 5.63 / 5.82.
+- **Stock:** greedy assignment counts a half as half a tile; the optimal flow
+  counts each piece as a tile (pieces of two sizes break the transportation
+  problem), so with halves it never exceeds the stock but may leave some unused.
+  The BOM counts tiles as whole pieces + ⌈halves / 2⌉ per color and cut.
+- **Border halves** fit only on one side: untrimmed tiles leave under a pitch,
+  and a strip needs half of one, so with at least half a pitch left one strip
+  goes on (the field, strip included, is centred) and the margin stays within a
+  quarter pitch of the edge gap; the corner would need a quarter tile and stays
+  empty.
+- **Halves in course gaps** come after whole tiles, tried as a straight half
+  along or across the local direction or a diagonal half in four turns. The
+  gap test's quick bounds use each piece's own inscribed and circumscribed
+  radii (a half holds a smaller disc than a tile).
+
 ## Grout is by construction (the lattice methods)
 
 **A tile is its cell inset by grout/2, and cells tile the plane.** Two tiles whose

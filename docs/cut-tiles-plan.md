@@ -2,6 +2,9 @@
 
 Branch `cut-tiles`, from `main` at `cab8be3`.
 
+**Status (2026-10-19): implemented**, steps 1-4. Measured choices are in
+`docs/architecture.md`, "Cut tiles".
+
 ## Goal
 
 Let the plan use simply cut square tiles, halves, where they help: sharper edges

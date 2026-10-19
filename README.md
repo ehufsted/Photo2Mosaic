@@ -72,6 +72,21 @@ smaller tiles or a larger piece for a busy image. On a dark image, a dark grout
 matters as much as the layout: at 10 mm tiles and 3 mm grout, the grout is 40% of
 what the eye sees.
 
+**Cut tiles** (squares; off unless asked for). Simple cuts only: a square cut
+in half diagonally (two right triangles) or straight across (two rectangles).
+Every cut line is a full grout joint, so each half is nipped a little smaller
+than a tile snapped in two (the printout gives the sizes, and the templates show
+every piece true to size); the BOM counts two halves per tile and says how many
+to cut each way.
+- *Cut tiles in half where it helps* (Regular lattice, Mixed sizes): a tile is
+  split where two halves of different colors match the image better than one
+  tile by more than *Cut cost* (default 1 ΔE). Cuts gather along edges.
+- *Half tiles along the border* (aligned square lattices): where at least half
+  a pitch of the piece is left over, a strip of halves fills it, so the margin
+  is never more than a quarter pitch beyond the edge gap.
+- *Fill gaps with half tiles* (Andamento, Flow lines): after whole tiles, halves
+  go wherever one fits in the gaps left between courses.
+
 With stock counts, **Optimal** finds the assignment with the least total color error
 that never uses more of a type than you have (exactly: a min-cost flow), and places
 as few tiles beyond your stock as possible. **Greedy** respects the counts too and
