@@ -43,6 +43,12 @@ gaps.
 - **Background (Andamento):** courses echo the outlines outward by default;
   straight rows as an option.
 - **Hand-drawn guide lines:** not in this round.
+- **Tight curves (2026-10-19):** a *Least gap* setting on both methods, default
+  75% of the grout. On a curve of radius r, a square's corners stand about s²/8r
+  proud of its face, so courses exactly one pitch apart come closer than the
+  grout. At the full grout, half the squares on small rings were dropped
+  (measured in step 2: 48 of 107 placed; 79 at 75%; 101 at 50%). Straight courses
+  still get the exact width.
 
 ## Shared: from courses to tiles (`src/core/courses.js`)
 
@@ -151,6 +157,7 @@ Andamento:
 | Shortest guide | 3 tiles | Drop guide pieces shorter than this |
 | Background | Echo outlines | Echo outlines (*musivum*) / Straight rows (*tessellatum*) |
 | Outline courses | 2 | With Straight rows: courses kept around each outline |
+| Least gap | 75% | Of the grout: how close tiles may come where courses curve tightly |
 | Fill pools | On | |
 | Dither | 0.3 | |
 
@@ -161,6 +168,7 @@ Flow lines:
 | Field smoothing | 2 tiles | Scale of the direction field: larger follows only the main forms |
 | Angle in flat areas | 0° | Row direction where the image has no direction of its own |
 | Shortest line | 3 tiles | |
+| Least gap | 75% | As for Andamento |
 | Fill pools | On | |
 | Dither | 0.3 | |
 
