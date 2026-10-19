@@ -7,30 +7,32 @@
 //
 // 0. CLIPPING. Each course is first cut to where a tile's centre can go: the
 //    piece less the edge gap, less half a tile. Otherwise the tiles at the ends
-//    of a course that runs to the border cross the edge gap, slide inward, and
-//    push the next tile along, which then collides and slides, and so on down
-//    the course. A closed course that leaves that box becomes open pieces.
+//    of a course that runs to the border cross the edge gap and creep inward,
+//    shifting every tile after them along the course. A closed course that leaves that box becomes open pieces.
 //
-// 1. TILES ALONG EACH COURSE, one every P = size + grout of arc length, centred on
-//    an open course, evenly round a closed one (L/⌊L/P⌋ apart, so the ring
-//    closes). A square is turned to the course's direction there, measured as the
+// 1. TILES ALONG EACH COURSE, walked: each a pitch P = size + grout on from the
+//    last, and if that one would collide, crept forward a sixteenth of a pitch at
+//    a time until it clears. Fixed slots a pitch apart failed on curves: on a
+//    44 mm ring, 10 mm squares a pitch apart along the ring bring their inner
+//    corners 0.6 mm together, so most collided with their own neighbour (13 of
+//    about 23 placed on the disc test's first course). Walking packs a course as
+//    tight as its curve allows, and the same creep carries a tile past where
+//    another course crosses. Open courses start centred. A square is turned to the course's direction there, measured as the
 //    chord from half a pitch behind to half a pitch ahead, which smooths over a
 //    traced line's pixel steps. A circle has no direction.
 //
-// 2. COLLISIONS. Tiles are accepted in course priority order, then along each
-//    course. One that would come closer than the grout to an accepted tile, or
-//    cross the edge gap, first slides along its course by up to a third of a
-//    pitch, either way, and is dropped if that does not clear it. Untrimmed tiles
-//    cannot be squeezed, so where courses converge some are dropped and a pool of
-//    grout is left, as when laying by hand.
+// 2. COLLISIONS. Courses are walked in priority order, so a higher one keeps
+//    every tile and a lower one creeps past it. Untrimmed tiles cannot be
+//    squeezed, so where courses converge a lower course leaves a gap, and a pool
+//    of grout is left, as when laying by hand.
 //
 //    TIGHT CURVES COST SQUARES. On a course of radius r a square's outer corners
 //    stand about s²/8r proud of its face, so two courses exactly a pitch apart
 //    come closer than the grout wherever a corner meets the next course's face
 //    (1.46 mm instead of 2 at r = 18 mm, s = 10). Sliding cannot help a radial
-//    squeeze. Measured on rings of radius 1.8-6.6 tile widths: 48 of 107
-//    squares placed at the full grout, 72 at 90% of it, 79 at 75%, 101 at 50%;
-//    circles 106 of 107 at the full grout. `minGap` (default: the grout) is the
+//    squeeze. Measured on rings of radius 1.8-6.6 tile widths (room for about
+//    107 at a pitch each): 54 squares placed at the full grout, 87 at 90% of
+//    it, 97 at 75%, 100 at 50%; circles 100 at the full grout, 107 at 90%. `minGap` (default: the grout) is the
 //    least gap allowed, for a method that trades exact grout for coverage.
 //
 //    The gap test is exact (convex polygons or circles, core/geom.js) behind two
@@ -63,7 +65,7 @@ import { edt } from './edt.js';
 import { SeedHash, voronoiCells } from './voronoi.js';
 import { sectionsByPosition } from './sections.js';
 
-const SLIDES = [1 / 6, -1 / 6, 1 / 3, -1 / 3];   // of a pitch, tried in this order
+const CREEP = 1 / 16;   // of a pitch: how far a blocked tile moves on along its course per try
 const EPS = 1e-9;
 
 /** A tile: a square of side s turned to angle a, or a circle of diameter s. */
@@ -161,33 +163,37 @@ export function tilesFromCourses(o) {
     for (const p of clipCourse(c.pts || [], !!c.closed, box)) pieces.push({ ...p, priority: c.priority ?? 0, ci });
   });
   const order = pieces.map((c, i) => i).sort((a, b) => pieces[a].priority - pieces[b].priority || a - b);
-  let onCourse = 0, slid = 0, dropped = 0;
+  let onCourse = 0, nudged = 0, skipped = 0;   // skipped: pitches crept past, in all
   for (const pi of order) {
     const c = pieces[pi], ci = c.ci;
     if (!c.pts || c.pts.length < 4) continue;
     const A = arc(c.pts, !!c.closed);
     if (!(A.L > 0)) continue;
-    let n, start, step;
-    if (c.closed) { n = Math.floor(A.L / P); step = n ? A.L / n : 0; start = 0; }
-    else { n = Math.floor(A.L / P) + 1; step = P; start = (A.L - (n - 1) * P) / 2; }
+    // open courses start centred (the leftover split between the two ends)
+    const start = c.closed ? 0 : (A.L - Math.floor(A.L / P) * P) / 2;
+    const end = c.closed ? A.L - EPS : A.L + EPS;
     const tileAt = (pos) => {
       const [x, y] = A.at(pos);
       if (shape === 'circle') return makeTile(shape, x, y, s);
       const [ax, ay] = A.at(pos - P / 2), [bx, by] = A.at(pos + P / 2);
       return makeTile(shape, x, y, s, Math.atan2(by - ay, bx - ax));
     };
-    for (let k = 0; k < n; k++) {
-      const pos = start + k * step;
-      let t = tileAt(pos);
-      if (clear(t)) { add(t, ci); onCourse++; continue; }
-      let ok = false;
-      for (const f of SLIDES) {
-        if (!c.closed && (pos + f * P < 0 || pos + f * P > A.L)) continue;
-        t = tileAt(pos + f * P);
-        if (clear(t)) { add(t, ci); onCourse++; slid++; ok = true; break; }
+    // walk: a pitch on from the last tile, creeping forward until clear
+    let pos = start, crept = 0;
+    while (pos <= end) {
+      const t = tileAt(pos);
+      if (clear(t)) {
+        add(t, ci); onCourse++;
+        if (crept) nudged++;
+        skipped += crept;
+        crept = 0;
+        pos += P;
+      } else {
+        pos += CREEP * P;
+        crept += CREEP;
       }
-      if (!ok) dropped++;
     }
+    skipped += crept;
   }
 
   // 3: pools
@@ -205,12 +211,12 @@ export function tilesFromCourses(o) {
       }
     }
     const mark = (t) => {
-      const R = outR + g;
+      const R = outR + gMin;
       for (let y = Math.max(0, Math.floor((t.cy - R) * k)); y <= Math.min(h - 1, Math.ceil((t.cy + R) * k)); y++) {
         for (let x = Math.max(0, Math.floor((t.cx - R) * k)); x <= Math.min(w - 1, Math.ceil((t.cx + R) * k)); x++) {
           const mx = (x + 0.5) / k, my = (y + 0.5) / k;
           const d = t.kind === 'circle' ? Math.hypot(mx - t.cx, my - t.cy) - t.r : pointToPoly(t.pts, mx, my);
-          if (d < g) taken[y * w + x] = 1;
+          if (d < gMin) taken[y * w + x] = 1;
         }
       }
     };
@@ -257,8 +263,8 @@ export function tilesFromCourses(o) {
   return {
     tiles, nbrs, order: [...tiles.keys()], sections,
     margins: { x: isFinite(mx) ? mx : 0, y: isFinite(my) ? my : 0 },
-    counts: { onCourse, slid, dropped, pooled },
-    notes: [`${onCourse} tiles on courses (${slid} slid), ${dropped} dropped where courses converge, ${pooled} added in gaps`],
+    counts: { onCourse, nudged, dropped: Math.round(skipped), pooled },
+    notes: [`${onCourse} tiles on courses (${nudged} moved along), about ${Math.round(skipped)} tile-lengths left open where courses converge or curve, ${pooled} added in gaps`],
     debug: { courses: o.courses.map((c) => ({ pts: c.pts, closed: !!c.closed })) },
   };
 }

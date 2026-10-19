@@ -74,7 +74,7 @@ export function run() {
   const X = tilesFromCourses({ ...base, shape: 'square', courses: [second, first], fillPools: false });
   const kept = X.tiles.filter((t) => t.row === 1).length;
   check('crossing courses: the higher-priority one keeps every tile', kept === alone && X.counts.dropped > 0,
-    `${kept} of ${alone}; ${X.counts.dropped} of the other dropped, ${X.counts.slid} slid`);
+    `${kept} of ${alone}; about ${X.counts.dropped} tile-lengths of the other left open, ${X.counts.nudged} moved along`);
   check('crossing courses: still no two tiles closer than the grout', tileGaps(X.tiles, 3 * P).min >= g - 1e-7);
 
   // pools

@@ -467,7 +467,7 @@ function tilePath(t, path = new Path2D()) {
 /** Draw the plan in a view onto a 2D context already scaled to mm. */
 function drawPlan(ctx, plan, view, pxPerMm) {
   const { W, H } = plan.piece;
-  if (view === 'source') {
+  if (view === 'source' || view === 'guides') {
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, W, H);
     if (state.toned) {
@@ -475,9 +475,11 @@ function drawPlan(ctx, plan, view, pxPerMm) {
       ctx.save();
       ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
       ctx.imageSmoothingQuality = 'high';
+      if (view === 'guides') ctx.globalAlpha = 0.35;
       ctx.drawImage(state.toned, R.x, R.y, R.w, R.h);
       ctx.restore();
     }
+    if (view === 'guides') return drawGuides(ctx, plan, pxPerMm);
     return;
   }
   ctx.fillStyle = view === 'diff' ? '#3a3a3a' : plan.grout.hex;
@@ -532,6 +534,28 @@ function drawPlan(ctx, plan, view, pxPerMm) {
   return '';
 }
 
+/** The lines a course method followed: guide pixels (magenta) and courses (cyan). */
+function drawGuides(ctx, plan, pxPerMm) {
+  const d = plan.debug;
+  if (!d) return 'this method lays tiles on a lattice: there are no guides to show';
+  if (d.guide) {
+    ctx.fillStyle = '#ff3df5';
+    const r = Math.max(d.guidePx || 1, 1.5 / pxPerMm);
+    for (let i = 0; i < d.guide.length; i += 2) ctx.fillRect(d.guide[i] - r / 2, d.guide[i + 1] - r / 2, r, r);
+  }
+  ctx.strokeStyle = '#3df2ff';
+  ctx.lineWidth = Math.max(0.4, 1.2 / pxPerMm);
+  for (const c of d.courses || []) {
+    if (c.pts.length < 4) continue;
+    ctx.beginPath();
+    ctx.moveTo(c.pts[0], c.pts[1]);
+    for (let i = 2; i < c.pts.length; i += 2) ctx.lineTo(c.pts[i], c.pts[i + 1]);
+    if (c.closed) ctx.closePath();
+    ctx.stroke();
+  }
+  return '';
+}
+
 function diffColor(u) {
   // white -> amber -> dark red
   const a = [255, 255, 255], b = [240, 170, 40], c = [140, 20, 20];
@@ -568,6 +592,7 @@ const HINTS = {
   numbers: 'each tile\'s type number, as on the templates (magenta outline: beyond stock)',
   source: 'the image, where it lies on the piece',
   diff: 'ΔE per tile: white = on target, amber ≈ 10, dark red = 20 or more',
+  guides: 'magenta: the outlines found; cyan: the courses the tiles were laid along',
 };
 
 function paint() {

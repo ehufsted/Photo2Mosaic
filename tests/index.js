@@ -15,6 +15,7 @@ import * as sample from './core.sample.js';
 import * as assign from './core.assign.js';
 import * as tiles from './core.tiles.js';
 import * as mixed from './method.mixed.js';
+import * as andamentoT from './method.andamento.js';
 import * as sections from './core.sections.js';
 import * as bom from './core.bom.js';
 import * as svg from './core.svg.js';
@@ -34,6 +35,7 @@ export const SECTIONS = [
   ['core.assign', assign],
   ['core.tiles', tiles],
   ['method.mixed', mixed],
+  ['method.andamento', andamentoT],
   ['core.sections', sections],
   ['core.bom', bom],
   ['core.svg', svg],

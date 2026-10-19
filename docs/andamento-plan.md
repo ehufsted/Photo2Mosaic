@@ -47,8 +47,9 @@ gaps.
   75% of the grout. On a curve of radius r, a square's corners stand about s²/8r
   proud of its face, so courses exactly one pitch apart come closer than the
   grout. At the full grout, half the squares on small rings were dropped
-  (measured in step 2: 48 of 107 placed; 79 at 75%; 101 at 50%). Straight courses
-  still get the exact width.
+  (measured in step 2: 48 of 107 placed; 79 at 75%; 101 at 50%; after step 3's
+  walk along courses: 54, 97 and 100). Straight courses still get the exact
+  width.
 
 ## Shared: from courses to tiles (`src/core/courses.js`)
 
