@@ -24,18 +24,21 @@ import { sizesInUse, sizeIndex, hasLimits } from './core/tiles.js';
 import { area } from './core/geom.js';
 import { bom } from './core/bom.js';
 import { byId } from './methods/index.js';
+import { tileGap } from './core/courses.js';
 
 /**
  * @param {{width,height,data}} rgba
  * @param {object} settings   units.DEFAULTS
- * @param {string} methodId
+ * @param {string|object} methodId  a registered method's id, or a method object
+ *   itself (the harness drives core/courses.js through one before any real
+ *   method uses it)
  * @param {object} params     the method's own
  * @param {{onProgress?:(stage:string)=>void}} opts
  */
 export function runPipeline(rgba, settings, methodId, params, opts = {}) {
   const s = { ...DEFAULTS, ...settings };
   const progress = opts.onProgress || (() => {});
-  const method = byId(methodId);
+  const method = typeof methodId === 'object' ? methodId : byId(methodId);
   const types = (s.tiles || []).map((t, i) => ({ ...t, num: i + 1 }));
   const sizes = sizesInUse(types);
   if (!sizes.length) throw new Error('no tile types in use');
@@ -121,9 +124,19 @@ export function runPipeline(rgba, settings, methodId, params, opts = {}) {
       over: overCount,
       coverage: tileArea / (geo.W * geo.H),
       assignMode: res.mode,
-      margins: lay.lattice.margins,
+      margins: lay.margins || lay.lattice.margins,
     },
   };
+  if (lay.debug) {
+    plan.debug = lay.debug;
+    // courses do not fix the grout as a lattice does, so measure it: the exact
+    // gap to every neighbour (tiles whose cells share an edge)
+    const gaps = [];
+    lay.nbrs.forEach((ns, i) => { for (const j of ns) if (j > i) gaps.push(tileGap(lay.tiles[i], lay.tiles[j])); });
+    gaps.sort((a, b) => a - b);
+    const at = (p) => (gaps.length ? gaps[Math.min(gaps.length - 1, Math.floor(p * gaps.length))] : NaN);
+    plan.stats.gaps = { min: at(0), median: at(0.5), p90: at(0.9) };
+  }
   plan.bom = bom(plan, s);
   return plan;
 }

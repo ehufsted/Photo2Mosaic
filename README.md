@@ -42,6 +42,35 @@ be served over HTTP, not opened as a file.)
   a size fit. *Flatness* is how uniform an area must be; *Color slack* is how much
   worse a large tile's color may match than a small one's. Squares and triangles
   only.
+- **Andamento (follow outlines):** courses of tiles that run parallel to the
+  outlines in the image, as in classical mosaics. The outlines are its edges, or
+  the boundaries between areas of different tile colors (*Guide lines*). The first
+  course hugs each outline and the rest echo it outward, or switch to straight
+  rows after *Outline courses* (*Background*). *Edge strength*, *Smoothness* and
+  *Shortest guide* decide which outlines count.
+- **Flow lines (follow the grain):** evenly spaced courses along the direction
+  the image runs everywhere: hair, fur, water, wood, brushstrokes. Where the image
+  changes less than *Flat below* (a share of its strongest edge), rows run at
+  *Angle in flat areas*. *Field smoothing* chooses between following fine detail
+  and only the main forms. *Courses*: **Follow the field** makes every course a
+  flow line; **Parallel to main lines** keeps a few main flow lines (*Main lines
+  every*, default 6 pitches) and lays the courses parallel to them a pitch apart,
+  which packs more tiles (on the test images 81-85% of a lattice's, against
+  65-80%) but follows the grain less closely between main lines (5-10° off it
+  on average, against under 1°) and leaves a seam where courses from the two
+  ends of a main line meet.
+
+Andamento and Flow lines lay squares or circles, turned to their courses, and
+still never cut a tile. Where courses converge or curve tightly, a tile that does
+not fit is moved along its course or left out, and gaps big enough for a tile are
+filled (*Fill gaps*). *Least gap* (default 75% of the grout) is how close tiles
+may come on tight curves, where a square's corners bulge toward the next course;
+straight courses get the full grout. The footer shows the gaps actually laid
+(smallest / median / 90%), and the **Guides** view shows the outlines found and
+the courses followed. Both read best when a feature is several tiles across: use
+smaller tiles or a larger piece for a busy image. On a dark image, a dark grout
+matters as much as the layout: at 10 mm tiles and 3 mm grout, the grout is 40% of
+what the eye sees.
 
 With stock counts, **Optimal** finds the assignment with the least total color error
 that never uses more of a type than you have (exactly: a min-cost flow), and places

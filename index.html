@@ -340,6 +340,7 @@
         <button data-view="numbers" aria-pressed="false">Numbers</button>
         <button data-view="source" aria-pressed="false">Source</button>
         <button data-view="diff" aria-pressed="false">Difference</button>
+        <button data-view="guides" aria-pressed="false">Guides</button>
       </div>
       <label class="check"><input type="checkbox" id="showSections"> Sections</label>
       <label class="check">Zoom <select id="zoom">
@@ -361,6 +362,7 @@
   <span title="mean ΔE (OKLab × 100) between the image and each tile as seen with its grout; under ~5 is hard to tell apart">mean ΔE <b id="statMean">—</b></span>
   <span title="95% of tiles are within this ΔE of the image">95% ΔE <b id="statP95">—</b></span>
   <span title="tiles placed beyond the stock you entered">beyond stock <b id="statOver">—</b></span>
+  <span id="gapWrap" hidden title="the gap between neighbouring tiles where courses decide it: smallest / median / 90% of gaps are at most">gaps <b id="statGaps">—</b></span>
   <span id="methodNote" class="note"></span>
   <span id="status">idle</span>
 </footer>

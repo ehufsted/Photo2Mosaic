@@ -3,12 +3,21 @@
 
 import { reset, say, getTally } from './runner.js';
 import * as geom from './core.geom.js';
+import * as polygon from './core.polygon.js';
+import * as edt from './core.edt.js';
+import * as contour from './core.contour.js';
+import * as voronoi from './core.voronoi.js';
+import * as courses from './core.courses.js';
+import * as field from './core.field.js';
 import * as color from './core.color.js';
 import * as lattice from './core.lattice.js';
 import * as sample from './core.sample.js';
 import * as assign from './core.assign.js';
 import * as tiles from './core.tiles.js';
 import * as mixed from './method.mixed.js';
+import * as andamentoT from './method.andamento.js';
+import * as flowT from './method.flowLines.js';
+import * as flowReport from './report.flowPacking.js';
 import * as sections from './core.sections.js';
 import * as bom from './core.bom.js';
 import * as svg from './core.svg.js';
@@ -16,12 +25,21 @@ import * as pipeline from './pipeline.js';
 
 export const SECTIONS = [
   ['core.geom', geom],
+  ['core.polygon', polygon],
+  ['core.edt', edt],
+  ['core.contour', contour],
+  ['core.voronoi', voronoi],
+  ['core.field', field],
+  ['core.courses', courses],
   ['core.color', color],
   ['core.lattice', lattice],
   ['core.sample', sample],
   ['core.assign', assign],
   ['core.tiles', tiles],
   ['method.mixed', mixed],
+  ['method.andamento', andamentoT],
+  ['method.flowLines', flowT],
+  ['report.flowPacking', flowReport],
   ['core.sections', sections],
   ['core.bom', bom],
   ['core.svg', svg],
