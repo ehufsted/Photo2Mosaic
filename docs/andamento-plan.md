@@ -1,4 +1,4 @@
-# Andamento: implementation plan
+# Andamento and Flow lines: implementation plan
 
 Branch `andamento`, from `main` at `c6f5a3d`.
 
@@ -6,162 +6,260 @@ Branch `andamento`, from `main` at `c6f5a3d`.
 
 *Andamento* is the flow of the courses (rows of tiles) in a mosaic. Classical
 mosaics lay one to three courses hugging each outline of the subject (*opus
-vermiculatum*), then fill the rest either with courses that echo those outlines
-outward (*opus musivum*) or with straight rows (*opus tessellatum*). The tiles
-turn to follow the courses, and edges in the image read as continuous lines of
-grout rather than staircases.
+vermiculatum*), then fill the rest with courses that echo those outlines outward
+(*opus musivum*) or with straight rows (*opus tessellatum*). The tiles turn to
+follow the courses, so edges in the image read as continuous lines of grout
+rather than staircases.
 
-This is a third method in `src/methods/`, beside Regular lattice and Mixed sizes.
-It returns the same layout (tiles with polygon geometry, a cell each, a section,
-neighbours and a visiting order), so color matching, stock limits, the BOM, the
-templates and the printout need no changes, except sectioning, which assumes a
-lattice today (step 7).
+Two new layout methods, sharing everything after "where do the courses run":
 
-**Still untrimmed.** No tile is cut, so the courses cannot close up perfectly
-where they converge (inside corners, between two nearby outlines). There a tile
-is dropped rather than squeezed, and a small pool of grout is left: that is how
-untrimmed andamento looks by hand too. Grout width becomes the MINIMUM gap between
-tiles (and the spacing between courses); the stats report the actual gaps.
+- **Andamento.** Courses are the level lines of the distance to the image's
+  outlines, so they run parallel to the outlines, exactly one course apart.
+- **Flow lines.** Courses are evenly spaced streamlines of the image's own
+  direction field (Jobard & Lefer, 1997), adapted from HalftoneWebPAL-1's
+  `methods/streamlines.js`. They follow the grain of the image everywhere, not
+  only near outlines (hair, fur, water, wood), and fall back to a chosen angle
+  where the image is flat.
 
-## The algorithm: courses as level lines of a distance field
+Both return the same layout as the existing methods (tiles with polygon
+geometry, a cell each, a section, neighbours and a visiting order). So color
+matching, stock limits, the BOM, the templates and the printout need no changes,
+except sectioning, which assumes a lattice today.
 
-Recommended over the alternatives (below) because it puts edges first, makes the
-course spacing exact by construction, and needs only parts that already exist in
-HalftoneCuttable.
+**Still untrimmed.** No tile is cut, so courses cannot close up perfectly where
+they converge (inside corners, between nearby outlines, where streamlines bunch).
+There a tile is dropped rather than squeezed, leaving a small pool of grout: that
+is how untrimmed andamento looks by hand too. The grout width becomes the MINIMUM
+gap between tiles and the spacing between courses; the stats report the actual
+gaps.
 
-1. **Guide lines.** Find the lines the courses should follow, on a work raster:
+## Decisions (2026-10-18)
+
+- **Shapes:** squares and circles. Squares turn to the course; circles need no
+  turning and sit on the same courses. Hexagons and triangles do not run in
+  courses, so these methods refuse them with a note.
+- **Guide lines (Andamento):** image edges by default; color-region boundaries
+  as an option.
+- **Background (Andamento):** courses echo the outlines outward by default;
+  straight rows as an option.
+- **Hand-drawn guide lines:** not in this round.
+
+## Shared: from courses to tiles (`src/core/courses.js`)
+
+A method hands over COURSES: polylines in mm, each with a priority (lower is laid
+first) and a flag for closed loops. Then:
+
+1. **Tiles along each course.** Walk the polyline, placing a tile every P = tile
+   size + grout of arc length (on a closed loop, every L/⌊L/P⌋, so the ring
+   closes evenly). A square is turned to the local tangent; a circle is just
+   placed.
+2. **Collisions.** Tiles are accepted in course priority order, then along each
+   course. A tile closer than the grout width to an accepted one (exact polygon or
+   circle distance, the same test the harness uses) first tries sliding up to a
+   third of a pitch along its course, and is dropped if that does not clear it.
+   Tiles crossing the edge gap are dropped, as in the lattices.
+3. **Filling pools.** Where the gaps can hold a whole tile (found from a distance
+   transform of the empty area), place one, turned to the local direction, if it
+   clears every neighbour by the grout width. An option, default on: without it,
+   convergence zones look patchy.
+4. **Cells.** A tile's cell is its Voronoi cell, clipped to the piece (copy
+   HalftoneCuttable's `voronoi.js`). The image is averaged over the cell, and the
+   grout fraction comes from the two areas, so grout-aware matching works
+   unchanged and a pool's grout counts against its neighbours.
+5. **Neighbours and order.** Neighbours share a Voronoi edge. The dither visits
+   the courses in order, along each one, so error flows along the course.
+
+**Sections** need a version that does not assume a lattice:
+`sectionsByPosition(tiles, S)` is a grid over the piece in mm, each tile in the
+section its centre falls in. Seams then zig-zag along the grout, never through a
+tile, with the same measured fit and evening-out as today.
+
+## Method 1: Andamento (`src/methods/andamento.js`)
+
+Courses as level lines of a distance field. This was chosen over Hausner's
+oriented CVT and over geometric offset curves (see Alternatives) because it puts
+the outlines first and makes the course spacing exact by construction.
+
+1. **Guide lines**, on a work raster:
    - *Image edges* (default): gradient magnitude after a blur, thresholded
      relative to the image's 99th percentile, with non-maximum suppression, as
-     HalftoneCuttable's `features.edgePoints`. Edge pieces shorter than a few
-     tiles are dropped, or every speck of noise grows its own rings.
-   - *Color regions*: the boundaries between areas of the posterized image (the
-     palette's nearest colors after a blur). Cleaner on photos with texture.
-   - *None*: straight rows only; this degenerates to a lattice and is a useful
-     test.
-2. **Distance field.** An exact Euclidean distance transform of the guide mask
-   (copy `edt.js`), in mm, lightly smoothed so courses round the corners instead
-   of kinking at the medial axis.
-3. **Courses.** Course k is the level line d = (k + ½)·P, with P = tile size +
-   grout. Trace the level lines with marching squares (copy `contour.js`); its
-   loops close along the raster border, so split them there into open polylines.
-   Then simplify, and resample by arc length. Beyond `outline courses` rings, an
-   *opus tessellatum* background switches to straight horizontal rows instead.
-4. **Tiles along courses.** Walk each polyline, placing a square every P along it
-   (open lines), or every L/⌊L/P⌋ on a closed loop so the ring closes evenly.
-   Each tile is turned to the local tangent: the gradient of d is the course's
-   normal, so no structure tensor is needed.
-5. **Collisions.** Tiles are accepted in priority order: the innermost courses
-   first, so the outline courses stay intact, then along each course. A tile
-   closer than the grout width to an accepted tile (exact polygon distance, the
-   same test the harness uses) first tries sliding up to a third of a pitch along
-   its course, and is dropped if that does not clear it. Tiles that would cross
-   the edge gap are dropped, as in the lattices.
-6. **Filling pools.** Where the gaps left by dropped tiles can hold a whole tile
-   (found from a distance transform of the empty area), place one, turned to the
-   local field, if it clears every neighbour by the grout width. An option,
-   default on: without it, convergence zones look patchy.
-7. **Cells, colors, sections.** A tile's cell is its Voronoi cell (copy
-   `voronoi.js`, clipped to the piece). The image is averaged over the cell, and
-   the grout fraction comes from the two areas, so grout-aware matching and the
-   pools work unchanged. Neighbours come from shared Voronoi edges; the dither
-   order runs along each course in turn. Sections need a version that does not
-   assume a lattice: a grid over the piece in mm, each tile in the section its
-   centre falls in (seams then zig-zag along the grout, never through a tile),
-   with the same measured fit and evening-out as today.
+     HalftoneCuttable's `features.edgePoints`. Pieces shorter than a few tiles
+     are dropped, or every speck of noise grows its own rings.
+   - *Color regions* (option): the boundaries between areas of the posterized
+     image (each pixel's nearest tile color after a blur). Cleaner on textured
+     photos.
+2. **Distance field:** an exact Euclidean distance transform of the guide mask
+   (copy `edt.js`), in mm, lightly smoothed so courses round inside corners
+   instead of kinking at the medial axis.
+3. **Courses:** course k is the level line d = (k + ½)·P. Traced with marching
+   squares (copy `contour.js`); its loops close along the raster border, so they
+   are split there into open polylines, then simplified. Priority is k, so
+   courses nearest the outlines are laid first. With *Straight rows* chosen,
+   courses beyond `Outline courses` are replaced by horizontal rows P apart over
+   the area farther than that from every outline.
+4. Hand the courses to `courses.js`. The tile direction comes from the course's
+   own tangent.
 
-**Shapes in v1:** squares (the classical tessera). Circles need no orientation
-and work on the same courses; hexagons and triangles do not run in courses, so
-they would be refused with a note.
+## Method 2: Flow lines (`src/methods/flowLines.js`)
 
-### Alternatives considered
+Adapted from HalftoneWebPAL-1's `streamlines.js`, keeping its integrator and its
+hard-won fixes, and changing what mosaics need changed:
 
-- **Hausner's oriented CVT** (SIGGRAPH 2001): Lloyd relaxation with distances
-  measured in a frame turned to a direction field, so cells become squares that
-  follow edges. Beautiful with trimmed tiles, but cells vary in size and
-  untrimmed tiles cannot shrink to fit them, so the result needs heavy collision
-  repair and grout comes out irregular. A good later refinement step: a few
-  relaxation passes on the course layout, pinned at the outlines.
-- **Elber & Wolberg offset curves** (2003): the same idea as the plan's courses,
-  but offsetting the guide curves geometrically. The distance-field version is
-  more robust: offsets of real curves self-intersect, and level lines never do.
-- **Collision packing from random seeds**: no visible courses, which is the point
-  of andamento.
+- **Kept:**
+  - the structure-tensor direction field (`field.js`'s
+    `structureTensorField`), blended toward *Angle in flat areas* by coherence
+    as its `blendedField` does, all in doubled angles, so lines never cancel or
+    flip;
+  - RK2 integration with the sign rule (`if (t · prev < 0) t = −t`) as the whole
+    of the mod-π handling;
+  - the incremental bucket index;
+  - the self-approach test (a line cannot spiral into its own tail);
+  - the other-half test (a closed orbit is not traced twice);
+  - the rule that a candidate seed must be the full separation clear, not just
+    d_test (its findings: using d_test there packed lines at half the spacing).
+- **Changed:**
+  - **Constant separation.** d_sep = P everywhere: tiles carry tone by color,
+    not by line density, so the harmonic spacing ladder and the tone band go.
+    HalftoneWebPAL-1's `dashedStreamlines` already drives the same integrator
+    with a flat spacing.
+  - **Seed order.** Strongest coherent edges first (then raster order), instead
+    of darkest first, so the first lines run along the main contours and the
+    rest space out from them. Still no randomness.
+  - **d_test** (how close a growing line may run to another before stopping) is
+    in tile terms. At 0.5·P (Jobard & Lefer's figure) lines run in close and
+    their end tiles collide; at 1.0·P lines stop as soon as they run alongside,
+    leaving gaps. It starts at 0.8 and is set by a harness sweep of coverage
+    against dropped tiles, the same way that app calibrated its own.
+  - **Shortest line** is in tiles: a line too short for a few tiles is not worth
+    a course.
+- Each streamline becomes a course (priority = seeding order), and `courses.js`
+  does the rest.
 
-## Parameters (the method's Layout controls)
+The two methods differ in what they follow. Andamento outlines shapes and stays
+calm in between. Flow lines show texture and direction everywhere, but on a
+featureless area depend on the flat-area angle.
+
+## Parameters
+
+Andamento:
 
 | Param | Default | |
 | --- | --- | --- |
-| Guide lines | Image edges | Image edges / Color regions / None |
+| Guide lines | Image edges | Image edges / Color regions |
 | Edge strength | 0.25 | Threshold, relative to the image's strongest edges |
-| Smoothness | 1 tile | Blur before edges, and smoothing of the field (in tile sizes) |
+| Smoothness | 1 tile | Blur before finding edges, and smoothing of the field (in tile sizes) |
 | Shortest guide | 3 tiles | Drop guide pieces shorter than this |
-| Outline courses | 2 | Courses hugging each outline before the background starts |
 | Background | Echo outlines | Echo outlines (*musivum*) / Straight rows (*tessellatum*) |
-| Fill pools | On | Place extra tiles in gaps big enough |
-| Dither | 0.3 | As now; along the courses |
+| Outline courses | 2 | With Straight rows: courses kept around each outline |
+| Fill pools | On | |
+| Dither | 0.3 | |
 
-A **Guides** view (beside Mosaic, Numbers, Source and Difference) draws the
-guide lines and the course polylines over the image, so a person can see why the
-tiles went where they did. The worker returns them as part of the plan's debug
-data.
+Flow lines:
+
+| Param | Default | |
+| --- | --- | --- |
+| Field smoothing | 2 tiles | Scale of the direction field: larger follows only the main forms |
+| Angle in flat areas | 0° | Row direction where the image has no direction of its own |
+| Shortest line | 3 tiles | |
+| Fill pools | On | |
+| Dither | 0.3 | |
+
+A **Guides** view (beside Mosaic, Numbers, Source and Difference) draws the guide
+lines (Andamento) and every course polyline over the image, so a person can see
+why the tiles went where they did. Layouts return these as `debug`, which the
+pipeline passes through.
 
 ## Files
 
-New (copied from HalftoneCuttable, standalone like the rest):
-- `src/core/edt.js`: the distance transform, verbatim.
-- `src/core/contour.js`: marching squares, plus a split at the raster border.
-- `src/core/edges.js`: guide lines, from `features.js`'s blur, gradient and edge
-  points, plus short-piece removal and the color-region boundaries.
-- `src/core/voronoi.js`: clipped Voronoi cells with neighbour labels.
-- `src/methods/andamento.js`: steps 2–6, using the above.
+New, copied in as before (standalone, no cross-folder imports):
+- `src/core/edt.js`: distance transform (HalftoneCuttable, verbatim).
+- `src/core/contour.js`: marching squares (HalftoneCuttable), plus the split at
+  the raster border.
+- `src/core/voronoi.js`: clipped Voronoi cells with neighbour labels
+  (HalftoneCuttable).
+- `src/core/field.js`: `structureTensorField` (HalftoneWebPAL-1).
+- `src/core/edges.js`: guide lines, from HalftoneCuttable's `features.js` blur,
+  gradient and edge points, plus short-piece removal and color-region
+  boundaries.
+- `src/core/streamlines.js`: the adapted Jobard & Lefer tracer.
+- `src/core/courses.js`: courses → tiles, collisions, pools, cells, order.
+- `src/methods/andamento.js`, `src/methods/flowLines.js`.
 
 Changed:
-- `src/core/sections.js`: add `sectionsByPosition(tiles, S)` for free layouts.
-- `src/methods/index.js`: register the method; layouts may return `debug`.
+- `src/core/sections.js`: `sectionsByPosition(tiles, S)`.
+- `src/methods/index.js`: register both methods; layouts may return `debug`.
 - `src/pipeline.js`: pass `debug` through; gap statistics (min, median, 90th
   percentile) in `stats`.
 - `src/app.js`, `index.html`: the Guides view; gap stats in the footer.
-- `docs/architecture.md`, `README.md`: a section each.
+- `docs/architecture.md`, `README.md`: a section on each method.
 
 ## Tests (harness)
 
-- **Grout:** on several images, no two tiles closer than the grout width (the
-  existing `tileGaps` handles turned squares) and none crossing the edge gap.
-- **Courses follow edges:** on a disc image, tiles within two courses of the rim
-  are turned within 10° of the rim's tangent, and their centres sit (k + ½)·P from
-  it within a tenth of P.
-- **No guides = a lattice:** with Guide lines None and straight rows, the tile
-  count is within 2% of the regular lattice's.
-- **Coverage:** on a disc and on a photo, tiles cover at least 85% of the
-  lattice's tile area; pool filling never lowers coverage.
-- **Collisions keep outlines:** on two nearby parallel edges, the first course of
-  each is complete; drops happen in the middle.
+Shared (`core.courses`):
+- **Grout:** on several images, both methods, squares and circles: no two tiles
+  closer than the grout width (the existing `tileGaps` handles turned squares),
+  none crossing the edge gap.
+- **Straight courses = a lattice:** parallel straight courses P apart give the
+  regular lattice's tile count within 2%.
+- **Collisions keep priority:** on two converging courses, every tile of the
+  higher-priority one survives.
+- **Pools:** filling never lowers the tile count and never breaks the grout rule.
 - **Cells:** the Voronoi cells tile the piece (areas sum to W × H) and each holds
   its tile.
-- **Sections by position:** every tile in exactly one section, each section
-  fitting the sheet, no tile split.
-- **Determinism:** two runs give identical plans.
+
+Andamento:
+- **Courses follow outlines:** on a disc image, tiles within two courses of the
+  rim are turned within 10° of the rim's tangent, and their centres sit
+  (k + ½)·P from it within a tenth of P.
+- **Coverage:** on a disc and on a photo, tiles cover at least 85% of the
+  lattice's tile area.
+- **Color regions** find the boundary of a two-color image within one pixel.
+
+Flow lines:
+- **Follows the field:** on a radial ramp (circular streamlines), squares are
+  turned within 10° of the tangent.
+- **Even spacing:** the median distance from a tile centre to the nearest tile
+  on another streamline is within 10% of P.
+- **Flat image:** at a flat angle of 0°, the lines are horizontal rows and the
+  count is within 2% of the lattice's.
+- **No double orbit:** on the radial ramp no circle is traced twice (no two
+  courses closer than half a pitch along their length), the bug HalftoneWebPAL-1
+  measured.
+- **d_test sweep:** coverage and dropped tiles across 0.5–1.0·P, reported, with
+  the default checked to sit at the chosen trade-off.
+
+Sections and pipeline:
+- **Sections by position:** every tile in exactly one section, each fitting the
+  sheet, none split.
+- **Determinism:** two runs give identical plans, for both methods.
 - **Pipeline:** a flat image of a palette color is still all that color; stock
-  limits and the BOM work unchanged.
+  limits and the BOM work unchanged; hexagons and triangles are refused with a
+  note.
 
 ## Order of work
 
-1. Copy `edt.js`, `contour.js` and `voronoi.js` with their HalftoneCuttable tests;
-   harness green.
-2. `edges.js` and the distance field, with the Guides view, before any tiles:
-   checking the guides by eye early is cheap.
-3. Courses and tile placement, no collisions; then collision resolution; then
-   pool filling, each with its tests.
-4. Voronoi cells, neighbours and order; `sectionsByPosition`; wire into the
-   pipeline.
-5. Params and UI, a CDP drive with screenshots on the sphere, rhino and a photo,
-   then docs.
+1. Copy `edt.js`, `contour.js`, `voronoi.js` and `field.js` with their own tests
+   from the source apps; harness green.
+2. `courses.js` with synthetic courses (straight, circular, converging), its
+   tests, and `sectionsByPosition`, then wired into the pipeline behind a
+   test-only method. This proves the shared half before either source of courses
+   exists.
+3. Andamento: `edges.js` and the distance field first, with the Guides view, to
+   check the guide lines by eye; then the courses; then its tests.
+4. Flow lines: port the tracer, its tests, and the d_test sweep.
+5. Params and UI, a CDP drive with screenshots of both methods on the sphere, the
+   rhino and a photo, then docs.
 
-## Open decisions
+## Alternatives considered
 
-1. **Shapes:** squares only in v1 (recommended), or circles too?
-2. **Guide source default:** image edges, or color regions?
-3. **Background default:** echo outlines, or straight rows?
-4. **User-drawn guide lines** (sketching the flow by hand): skip in v1
-   (recommended), or include? It is the most reliable source, but it is a drawing
-   tool of its own.
+- **Hausner's oriented CVT** (SIGGRAPH 2001): Lloyd relaxation in a frame turned
+  to the direction field, so cells become squares that follow edges. Beautiful
+  with trimmed tiles, but its cells vary in size and untrimmed tiles cannot
+  shrink to fit them, so it needs heavy collision repair and the grout comes out
+  irregular. A possible later refinement: a few relaxation passes on either
+  method's layout, outline courses pinned.
+- **Elber & Wolberg offset curves** (2003): the same idea as Andamento's courses,
+  but offsetting the guide curves geometrically. The distance-field version is
+  more robust: offsets of real curves self-intersect, and level lines never do.
+- **Collision packing from random seeds:** no visible courses, which is the point
+  of andamento.
