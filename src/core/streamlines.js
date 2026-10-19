@@ -98,41 +98,6 @@ export function fieldTangent(F, k) {
 }
 
 /**
- * A streamline through (sx, sy) with no proximity stops: RK2 both ways, until
- * the box edge, maxLen, or the line approaching its own past or its other half
- * within `selfR` (the same guards as traceStreamlines). Points as [x, y], mm.
- */
-export function freeLine(tangentAt, sx, sy, o) {
-  const { step, box, maxLen, selfR } = o;
-  const inside = (x, y) => x >= box[0] && y >= box[1] && x <= box[2] && y <= box[3];
-  const skip = Math.ceil((2 * selfR) / step), stride = Math.max(1, Math.floor(selfR / (2 * step)));
-  const half = (dir, other) => {
-    const pts = [];
-    let x = sx, y = sy, px = null, py = null, len = 0;
-    for (;;) {
-      let [ux, uy] = tangentAt(x, y);
-      if (px !== null && ux * px + uy * py < 0) { ux = -ux; uy = -uy; }
-      if (px === null) { ux *= dir; uy *= dir; }
-      let [mx, my] = tangentAt(x + ux * step * 0.5, y + uy * step * 0.5);
-      if (mx * ux + my * uy < 0) { mx = -mx; my = -my; }
-      const nx = x + mx * step, ny = y + my * step;
-      if (!inside(nx, ny)) break;
-      let hit = false;
-      for (let i = 0; i < pts.length - skip && !hit; i += stride) hit = (pts[i][0] - nx) ** 2 + (pts[i][1] - ny) ** 2 < selfR * selfR;
-      if (other) for (let i = skip; i < other.length && !hit; i += stride) hit = (other[i][0] - nx) ** 2 + (other[i][1] - ny) ** 2 < selfR * selfR;
-      if (hit) break;
-      pts.push([nx, ny]);
-      px = mx; py = my; x = nx; y = ny;
-      if ((len += step) > maxLen) break;
-    }
-    return pts;
-  };
-  if (!inside(sx, sy)) return [];
-  const back = half(-1, null), fwd = half(1, back);
-  return back.reverse().concat([[sx, sy]], fwd);
-}
-
-/**
  * @param {object} F   blendedField's result
  * @param {object} o
  * @param {number} o.k        px per mm of F

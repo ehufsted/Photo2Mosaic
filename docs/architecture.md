@@ -96,6 +96,12 @@ an orbit twice) and constant spacing. Two constants were set by measurement:
   lines loses density is measured by tests/report.flowPacking.js: not divergence
   (spacing 12.1-12.8 mm at a 12 mm pitch) but holes (19-25%), the wedges where a
   line stops against a neighbour it meets at an angle.
+- *Relaxing the lines* (Turk & Banks) was tried and removed. A coverage score
+  (area within half a pitch of exactly one line, double cover weighted 10x,
+  ranking layouts like their tile counts at 0.90) rose under insert / refit /
+  shift moves, circles 0.736 -> 0.790, but tiles rose by 0-2 per image: the moves
+  filled corners already gap-filled and the border strip, while the wedges
+  stayed, since any line through one runs alongside its neighbours.
 - *Flat below* gates the field by energy against the STRONGEST edge, default 1%.
   Gated against the 90th percentile (as HalftoneCuttable's steer.js does), a small
   subject on a plain backdrop left the percentile on the backdrop's faint
