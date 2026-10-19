@@ -87,6 +87,8 @@ export function blendedField(S, o) {
  * @param {number} o.dTest    how close a growing line may come to another, mm
  * @param {number} o.minLen   shortest line kept, mm
  * @param {[number, number, number, number]} o.box  where lines may run, mm
+ * @param {'neighbour'|'farthest'} [o.seeding='neighbour']  where new lines start:
+ *   beside accepted lines (Jobard & Lefer), or in the largest empty region
  * @returns {{lines: number[][], premature: number}}  lines as flat [x0, y0, ...] in mm,
  *   in the order they were accepted
  */
@@ -148,16 +150,18 @@ export function traceStreamlines(F, o) {
   let qHead = 0, premature = 0;
   const indexStep = Math.max(step, dTest / 4);
 
+  const neighbourSeeds = o.seeding !== 'farthest';
+  /** Trace a line from (sx, sy); the accepted line's points, or null. */
   const grow = (sx, sy) => {
-    if (!insideAt(sx, sy) || index.within(sx, sy, dSep * (1 - 1e-6))) return;
+    if (!insideAt(sx, sy) || index.within(sx, sy, dSep * (1 - 1e-6))) return null;
     const back = halfLine(sx, sy, -1);
     const fwd = halfLine(sx, sy, +1, back.pts);
     back.pts.reverse();
     const pts = back.pts.concat([[sx, sy]], fwd.pts);
-    if (pts.length < 2) return;
+    if (pts.length < 2) return null;
     let len = 0;
     for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-    if (len < minLen) return;
+    if (len < minLen) return null;
     lines.push(pts);
     if (back.why !== 'boundary') premature++;
     if (fwd.why !== 'boundary') premature++;
@@ -168,14 +172,17 @@ export function traceStreamlines(F, o) {
       const seg = Math.hypot(bx - ax, by - ay);
       acc += seg; accSeed += seg;
       if (acc >= indexStep) { index.add(bx, by); acc = 0; }
-      if (accSeed >= dSep) {
+      if (neighbourSeeds && accSeed >= dSep) {
         accSeed = 0;
         const tx = seg > 0 ? (bx - ax) / seg : 1, ty = seg > 0 ? (by - ay) / seg : 0;
         queue.push([bx - ty * dSep, by + tx * dSep], [bx + ty * dSep, by - tx * dSep]);
       }
     }
     index.add(pts[pts.length - 1][0], pts[pts.length - 1][1]);
+    return pts;
   };
+
+  if (!neighbourSeeds) return farthest();
 
   // fallback seeds on a half-spacing grid inside the box, strongest edges first
   const seeds = [];
@@ -193,10 +200,82 @@ export function traceStreamlines(F, o) {
     const [, , x, y] = seeds[sp++];
     grow(x, y);
   }
-  return {
-    lines: lines.map((pts) => { const f = []; for (const [x, y] of pts) f.push(x, y); return f; }),
-    premature,
-  };
+  return done();
+
+  function done() {
+    return {
+      lines: lines.map((pts) => { const f = []; for (const [x, y] of pts) f.push(x, y); return f; }),
+      premature,
+    };
+  }
+
+  /**
+   * Farthest-point seeding (after Mebarki, Alliez & Devillers, 2005): each new
+   * line starts at the candidate farthest from every line so far, so lines start
+   * in the middle of the largest empty region rather than beside the last line.
+   * Candidates sit on a third-of-a-spacing grid; each keeps its distance to the
+   * nearest line, capped at CAP = 3·dSep and updated only within CAP of each new
+   * line (beyond that it stays "far"). Ties go to the strongest edge, so the
+   * first line still runs along the main form. A candidate whose line is
+   * rejected (too short, or too close after all) is dropped. Stops when no
+   * candidate is a full spacing from every line.
+   *
+   * MEASURED WORSE FOR PACKING (tests/report.flowPacking.js), so not the default:
+   * tiles placed as a share of a lattice's, neighbour / farthest, on circles
+   * 74 / 62%, wavy stripes 80 / 71%, sphere 65 / 67%, rings 76 / 66%. A line
+   * started mid-gap needs a gap of two spacings and leaves gaps of one to two
+   * that never take a line; neighbour seeding packs each line a spacing from
+   * the last, as courses are laid by hand. It does give longer, calmer lines
+   * (cleaner rings on circles), so it is kept as a possible style. Offering
+   * neighbour seeds three times as often, or a fallback grid twice as fine,
+   * moved the counts by ±3% either way and was dropped.
+   */
+  function farthest() {
+    const CAP = 3 * dSep, gstep = dSep / 3;
+    const cx = [], cy = [], cs = [];
+    for (let y = box[1]; y <= box[3] + 1e-9; y += gstep) {
+      for (let x = box[0]; x <= box[2] + 1e-9; x += gstep) {
+        const i = Math.min(h - 1, Math.max(0, Math.floor(y * k))) * w + Math.min(w - 1, Math.max(0, Math.floor(x * k)));
+        cx.push(x); cy.push(y); cs.push(F.strength[i]);
+      }
+    }
+    const n = cx.length;
+    const dist = new Float32Array(n).fill(CAP);
+    const cell = new Map(), key = (i, j) => `${i},${j}`;
+    for (let c = 0; c < n; c++) {
+      const kk = key(Math.floor(cx[c] / CAP), Math.floor(cy[c] / CAP));
+      if (!cell.has(kk)) cell.set(kk, []);
+      cell.get(kk).push(c);
+    }
+    const lower = (pts) => {
+      let acc = Infinity;
+      for (let q = 0; q < pts.length; q++) {
+        if (q > 0) acc += Math.hypot(pts[q][0] - pts[q - 1][0], pts[q][1] - pts[q - 1][1]);
+        if (acc < dSep / 4 && q < pts.length - 1) continue;
+        acc = 0;
+        const [x, y] = pts[q], i0 = Math.floor(x / CAP), j0 = Math.floor(y / CAP);
+        for (let i = i0 - 1; i <= i0 + 1; i++) {
+          for (let j = j0 - 1; j <= j0 + 1; j++) {
+            for (const c of cell.get(key(i, j)) || []) {
+              const d = Math.hypot(cx[c] - x, cy[c] - y);
+              if (d < dist[c]) dist[c] = d;
+            }
+          }
+        }
+      }
+    };
+    for (;;) {
+      let best = -1;
+      for (let c = 0; c < n; c++) {
+        if (best < 0 || dist[c] > dist[best] || (dist[c] === dist[best] && cs[c] > cs[best])) best = c;
+      }
+      if (best < 0 || dist[best] < dSep * (1 - 1e-6)) break;
+      const pts = grow(cx[best], cy[best]);
+      if (pts) lower(pts);
+      else dist[best] = 0;
+    }
+    return done();
+  }
 }
 
 /** Incremental bucket grid of points, as HalftoneWebPAL-1's makeIndex, in mm. */

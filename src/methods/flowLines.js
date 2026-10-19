@@ -62,7 +62,7 @@ export default {
     const inR = size / 2;
     const box = [s.edge + inR, s.edge + inR, W - s.edge - inR, H - s.edge - inR];
     const dTest = (params.dTest ?? D_TEST) * P;
-    const { lines, premature } = traceStreamlines(F, { k, dSep: P, dTest, minLen: (params.shortest ?? 3) * P, box });
+    const { lines, premature } = traceStreamlines(F, { k, dSep: P, dTest, minLen: (params.shortest ?? 3) * P, box, seeding: params.seeding || 'neighbour' });
     const courses = lines.map((pts, i) => ({ pts, closed: false, priority: i }));
     const dirAt = (x, y) => {
       const i = Math.min(F.h - 1, Math.max(0, Math.floor(y * k))) * F.w + Math.min(F.w - 1, Math.max(0, Math.floor(x * k)));
