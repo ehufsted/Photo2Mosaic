@@ -102,6 +102,12 @@ an orbit twice) and constant spacing. Two constants were set by measurement:
   shift moves, circles 0.736 -> 0.790, but tiles rose by 0-2 per image: the moves
   filled corners already gap-filled and the border strip, while the wedges
   stayed, since any line through one runs alongside its neighbours.
+- *Closing loops* (a line that comes round to its own start becomes a ring) was
+  tried and removed: on an exactly circular field it closed rings a pitch apart,
+  but on every test image no line ever got back to its start. A line seeded a
+  pitch from its neighbour has only 0.05 pitch of slack before d_test stops it,
+  so any drift against that neighbour over a revolution ends it first; the same
+  stop makes the wedges.
 - *Flat below* gates the field by energy against the STRONGEST edge, default 1%.
   Gated against the 90th percentile (as HalftoneCuttable's steer.js does), a small
   subject on a plain backdrop left the percentile on the backdrop's faint
