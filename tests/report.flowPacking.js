@@ -22,6 +22,7 @@ import { pieceGeometry } from '../src/core/units.js';
 import { lattice } from '../src/core/lattice.js';
 import { pointSeg } from '../src/core/geom.js';
 import { generateSample } from '../src/app/samples.js';
+import { blendedField } from '../src/core/streamlines.js';
 
 const P = 12;
 
@@ -38,7 +39,31 @@ export function layoutOf(img, params = {}) {
   const s = { ...plain, shape: 'square', tiles: tileSet(['#222222', '#eeeeee'], 10), grout: 2, edge: 2 };
   const geo = pieceGeometry(img, s);
   const ctx = { s, params: { ...defaultsFor(flowLines), ...params }, W: geo.W, H: geo.H, shape: 'square', sizes: [10], sampler: makeSampler(img, geo, 12) };
-  return { lay: flowLines.layout(ctx), W: geo.W, H: geo.H };
+  return { lay: flowLines.layout(ctx), W: geo.W, H: geo.H, sampler: ctx.sampler, params: ctx.params };
+}
+
+/**
+ * How well tiles follow the grain: the mean angle (mod 90°, squares being
+ * square) between each course tile and the field's direction where it sits,
+ * weighted by the field's strength there, so flat areas (where any direction
+ * is right) do not count.
+ */
+export function alignment({ lay, sampler, params }) {
+  const k = sampler.pxPerMm;
+  const F = blendedField(sampler, { rGradient: 5 * k, rTensor: (params.smooth ?? 2) * 10 * k, flatAngle: 0, flat: (params.flat ?? 1) / 100 });
+  let sum = 0, wsum = 0;
+  for (const t of lay.tiles) {
+    if (t.row < 0) continue;
+    const i = Math.min(F.h - 1, Math.floor(t.cy * k)) * F.w + Math.min(F.w - 1, Math.floor(t.cx * k));
+    const wgt = F.strength[i];
+    if (!(wgt > 0)) continue;
+    const field = (0.5 * Math.atan2(F.cy[i], F.cx[i]) * 180) / Math.PI;
+    const tile = (Math.atan2(t.pts[3] - t.pts[1], t.pts[2] - t.pts[0]) * 180) / Math.PI;
+    let d = Math.abs(tile - field) % 90;
+    d = Math.min(d, 90 - d);
+    sum += wgt * d; wsum += wgt;
+  }
+  return wsum ? sum / wsum : 0;
 }
 
 /** The three factors, for one layout. */
@@ -91,7 +116,7 @@ export function breakdown({ lay, W, H }) {
 }
 
 /** The variants compared, as [label, params]. */
-export const VARIANTS = [['as traced', {}]];
+export const VARIANTS = [['follow the field', {}], ['parallel to main lines', { courses: 'compact' }]];
 
 export function run() {
   section('report.flowPacking', 'Where Flow lines loses density (a report). Tiles ≈ (area / P²) × line cover × along; spacing is the mean distance to the neighbouring line, and P / spacing the cover it alone would allow, so line cover below that is holes.');
@@ -99,7 +124,7 @@ export function run() {
     const r = layoutOf(img, params);
     const b = breakdown(r);
     const lat = lattice('square', 10, 2, r.W, r.H, 2).cells.length;
-    check(`${name}, ${label}: ${b.tiles} tiles = ${num((100 * b.tiles) / lat, 0)}% of the lattice's ${lat}`, true,
+    check(`${name}, ${label}: ${b.tiles} tiles = ${num((100 * b.tiles) / lat, 0)}% of the lattice's ${lat}, off the grain by ${num(alignment(r), 1)}°`, true,
       `line cover ${num(b.cover, 2)} (spacing ${num(b.spacing, 1)} mm → ${num(b.spacingCover, 2)} from spacing, ${num(b.cover / b.spacingCover, 2)} from holes) · along ${num(b.along, 2)} · ${b.lines} lines, ${b.pooled} tiles in gaps`);
   }
 }

@@ -52,7 +52,13 @@ be served over HTTP, not opened as a file.)
   the image runs everywhere: hair, fur, water, wood, brushstrokes. Where the image
   changes less than *Flat below* (a share of its strongest edge), rows run at
   *Angle in flat areas*. *Field smoothing* chooses between following fine detail
-  and only the main forms.
+  and only the main forms. *Courses*: **Follow the field** makes every course a
+  flow line; **Parallel to main lines** keeps a few main flow lines (*Main lines
+  every*, default 6 pitches) and lays the courses parallel to them a pitch apart,
+  which packs more tiles (on the test images 81-85% of a lattice's, against
+  65-80%) but follows the grain less closely between main lines (5-10° off it
+  on average, against under 1°) and leaves a seam where courses from the two
+  ends of a main line meet.
 
 Andamento and Flow lines lay squares or circles, turned to their courses, and
 still never cut a tile. Where courses converge or curve tightly, a tile that does

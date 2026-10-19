@@ -592,7 +592,7 @@ const HINTS = {
   numbers: 'each tile\'s type number, as on the templates (magenta outline: beyond stock)',
   source: 'the image, where it lies on the piece',
   diff: 'ΔE per tile: white = on target, amber ≈ 10, dark red = 20 or more',
-  guides: 'magenta: the outlines found; cyan: the courses the tiles were laid along',
+  guides: 'magenta: the outlines (Andamento) or main lines (Flow lines) the courses follow; cyan: the courses the tiles were laid along',
 };
 
 function paint() {

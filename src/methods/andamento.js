@@ -21,10 +21,8 @@
 // Squares and circles only: hexagons and triangles do not run in courses.
 
 import { edgeMask, regionMask } from '../core/edges.js';
-import { edt } from '../core/edt.js';
-import { traceLoops, simplifyLoop } from '../core/contour.js';
+import { distanceLevels } from '../core/levels.js';
 import { tilesFromCourses } from '../core/courses.js';
-import { blurGaussian } from '../shim/image.js';
 import { hexToLinear } from '../core/color.js';
 import { lenText } from '../core/units.js';
 import { DITHER } from './lattice.js';
@@ -68,26 +66,14 @@ export default {
     let nGuide = 0;
     for (const v of mask) nGuide += v;
 
-    // 2. distance in mm, blurred by a quarter pitch
-    const d = edt(mask, w, h);
-    const field = { w, h, data: new Float32Array(w * h) };
-    for (let i = 0; i < w * h; i++) field.data[i] = nGuide ? d[i] / k : 1e6;
-    const sm = nGuide ? blurGaussian(field, Math.max(3, Math.round(0.75 * P * k)), Math.max(0.5, 0.25 * P * k)) : field;
-
-    // 3. courses
+    // 2-3. distance from the guides, and courses as its level lines (core/levels.js)
+    const L = distanceLevels(mask, w, h, k, P);
+    const sm = L.field;
     const courses = [];
-    const toMm = (loop) => {
-      const q = simplifyLoop(loop.xs, loop.ys, 0.3);
-      const pts = [];
-      for (let i = 0; i < q.xs.length; i++) pts.push(q.xs[i] / k, q.ys[i] / k);
-      return pts;
-    };
-    let maxD = 0;
-    for (const v of sm.data) if (v < 1e5 && v > maxD) maxD = v;
     const rows = params.background === 'rows' || !nGuide;
-    const K = !nGuide ? 0 : rows ? Math.max(1, Math.round(params.outline ?? 2)) : Math.ceil(maxD / P) + 1;
+    const K = !nGuide ? 0 : rows ? Math.max(1, Math.round(params.outline ?? 2)) : Math.ceil(L.maxD / P) + 1;
     for (let c = 0; c < K; c++) {
-      for (const loop of traceLoops(sm.data, w, h, (c + 0.5) * P)) courses.push({ pts: toMm(loop), closed: true, priority: c });
+      for (const pts of L.levels((c + 0.5) * P)) courses.push({ pts, closed: true, priority: c });
     }
     if (rows) {
       // horizontal rows over the area farther than K courses from every guide
@@ -107,13 +93,7 @@ export default {
     }
     if (!nGuide) notes.push('no guide lines found, so straight rows');
 
-    // the tangent of the level lines, for tiles added in gaps
-    const dirAt = (x, y) => {
-      const px = Math.min(w - 2, Math.max(1, Math.round(x * k))), py = Math.min(h - 2, Math.max(1, Math.round(y * k)));
-      const i = py * w + px;
-      const gx = sm.data[i + 1] - sm.data[i - 1], gy = sm.data[i + w] - sm.data[i - w];
-      return gx || gy ? Math.atan2(gy, gx) + Math.PI / 2 : 0;
-    };
+    const dirAt = L.dirAt;   // the level lines' tangent, for tiles added in gaps
 
     const lay = tilesFromCourses({
       courses, shape, size, grout: g, W, H, edge: s.edge, sectionMm: s.sectionMm,

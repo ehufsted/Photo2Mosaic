@@ -26,6 +26,7 @@
 
 import { blendedField, traceStreamlines } from '../core/streamlines.js';
 import { tilesFromCourses } from '../core/courses.js';
+import { distanceLevels } from '../core/levels.js';
 import { lenText } from '../core/units.js';
 import { DITHER } from './lattice.js';
 import { LEAST_GAP, FILL } from './andamento.js';
@@ -44,6 +45,14 @@ export default {
     },
     { key: 'flatAngle', label: 'Angle in flat areas', type: 'range', min: 0, max: 180, step: 5, def: 0, unit: '°', hint: 'row direction where the image has no direction of its own: 0 is horizontal' },
     { key: 'shortest', label: 'Shortest line', type: 'range', min: 1, max: 20, step: 1, def: 3, unit: 'tiles' },
+    {
+      key: 'courses', label: 'Courses', type: 'select', def: 'flow', options: [['flow', 'Follow the field'], ['compact', 'Parallel to main lines']],
+      hint: 'Follow the field: every course is a flow line. Parallel to main lines: a few main flow lines, and courses laid parallel to them a pitch apart (denser; follows the grain less closely between main lines)',
+    },
+    {
+      key: 'guideSpacing', label: 'Main lines every', type: 'range', min: 2, max: 20, step: 1, def: 6, unit: 'pitches',
+      hint: 'how far apart the main flow lines are; courses between them are laid parallel to the nearest', when: (p) => p.courses === 'compact',
+    },
     LEAST_GAP, FILL, { ...DITHER, def: 0.3 },
   ],
   layout(ctx) {
@@ -64,7 +73,14 @@ export default {
     const dTest = (params.dTest ?? D_TEST) * P;
     const traced = traceStreamlines(F, { k, dSep: P, dTest, minLen: (params.shortest ?? 3) * P, box });
     const { premature, lines } = traced;
-    const courses = lines.map((pts, i) => ({ pts, closed: false, priority: i }));
+    let courses = lines.map((pts, i) => ({ pts, closed: false, priority: i }));
+    let guide = null, guideNote = [];
+    if (params.courses === 'compact' && lines.length) {
+      const c = compactCourses(lines, F, { k, P, spacing: (params.guideSpacing ?? 6) * P });
+      courses = c.courses;
+      guide = c.guide;
+      guideNote = [`${c.nGuides} main lines, courses parallel to them`];
+    }
     const dirAt = (x, y) => {
       const i = Math.min(F.h - 1, Math.max(0, Math.floor(y * k))) * F.w + Math.min(F.w - 1, Math.max(0, Math.floor(x * k)));
       return 0.5 * Math.atan2(F.cy[i], F.cx[i]);
@@ -73,7 +89,78 @@ export default {
       courses, shape, size, grout: g, W, H, edge: s.edge, sectionMm: s.sectionMm,
       minGap: (params.leastGap ?? 0.75) * g, fillPools: params.fill !== false, dirAt,
     });
-    lay.notes = notes.concat([`${lines.length} flow lines (${premature} ends stopped at a neighbour)`], lay.notes);
+    if (guide) { lay.debug.guide = guide; lay.debug.guidePx = 1 / k; }
+    lay.notes = notes.concat(guideNote, [`${lines.length} flow lines (${premature} ends stopped at a neighbour)`], lay.notes);
     return lay;
   },
 };
+
+/**
+ * COMPACT COURSES: the main flow lines, and courses laid parallel to them a
+ * pitch apart. Streamlines at constant spacing leave wedge-shaped holes wherever
+ * a line drifts within d_test of its neighbour and stops
+ * (tests/report.flowPacking.js: 19-25% of the area); courses offset from a few
+ * guides are a pitch apart by construction, as Andamento's are from outlines.
+ *
+ * Guides are chosen greedily from the traced lines, strongest first (the sum of
+ * the field's strength along each, so long lines on strong grain win), and a
+ * line is taken only if at least 70% of it lies `spacing` or more from every
+ * guide so far. The guides are course 0; the level lines of the distance from
+ * them at 1, 2, 3 ... pitches are courses 1, 2, 3 ... (core/levels.js).
+ */
+function compactCourses(lines, F, { k, P, spacing }) {
+  const strengthAt = (x, y) => F.strength[Math.min(F.h - 1, Math.max(0, Math.floor(y * k))) * F.w + Math.min(F.w - 1, Math.max(0, Math.floor(x * k)))];
+  const samples = lines.map((f) => {
+    const out = [];
+    let acc = P;
+    for (let i = 0; i < f.length; i += 2) {
+      if (i) acc += Math.hypot(f[i] - f[i - 2], f[i + 1] - f[i - 1]);
+      if (acc >= P) { out.push([f[i], f[i + 1]]); acc = 0; }
+    }
+    return out;
+  });
+  const score = samples.map((pts) => pts.reduce((a, [x, y]) => a + strengthAt(x, y) + 0.05, 0));
+  const order = lines.map((_, i) => i).sort((a, b) => score[b] - score[a] || a - b);
+  const grid = new Map(), key = (i, j) => `${i},${j}`;
+  const nearGuide = (x, y) => {
+    const i0 = Math.floor(x / spacing), j0 = Math.floor(y / spacing);
+    for (let i = i0 - 1; i <= i0 + 1; i++) for (let j = j0 - 1; j <= j0 + 1; j++) {
+      for (const [gx, gy] of grid.get(key(i, j)) || []) if (Math.hypot(gx - x, gy - y) < spacing) return true;
+    }
+    return false;
+  };
+  const guides = [];
+  for (const i of order) {
+    const pts = samples[i];
+    if (!pts.length) continue;
+    const far = pts.filter(([x, y]) => !nearGuide(x, y)).length;
+    if (far < 0.7 * pts.length) continue;
+    guides.push(i);
+    for (const [x, y] of pts) {
+      const kk = key(Math.floor(x / spacing), Math.floor(y / spacing));
+      if (!grid.has(kk)) grid.set(kk, []);
+      grid.get(kk).push([x, y]);
+    }
+  }
+  // the guides on the field's raster, then courses at whole pitches from them
+  const mask = new Uint8Array(F.w * F.h);
+  for (const gi of guides) {
+    const f = lines[gi];
+    for (let i = 0; i + 3 < f.length; i += 2) {
+      const n = Math.max(1, Math.ceil(Math.hypot(f[i + 2] - f[i], f[i + 3] - f[i + 1]) * k * 2));
+      for (let t = 0; t <= n; t++) {
+        const x = f[i] + ((f[i + 2] - f[i]) * t) / n, y = f[i + 1] + ((f[i + 3] - f[i + 1]) * t) / n;
+        const px = Math.floor(x * k), py = Math.floor(y * k);
+        if (px >= 0 && py >= 0 && px < F.w && py < F.h) mask[py * F.w + px] = 1;
+      }
+    }
+  }
+  const L = distanceLevels(mask, F.w, F.h, k, P);
+  const courses = guides.map((gi) => ({ pts: lines[gi], closed: false, priority: 0 }));
+  for (let j = 1; j <= Math.ceil(L.maxD / P) + 1; j++) {
+    for (const pts of L.levels(j * P)) courses.push({ pts, closed: true, priority: j });
+  }
+  const guide = [];
+  for (let i = 0; i < mask.length; i++) if (mask[i]) guide.push(Math.round((((i % F.w) + 0.5) / k) * 100) / 100, Math.round(((Math.floor(i / F.w) + 0.5) / k) * 100) / 100);
+  return { courses, guide, nGuides: guides.length };
+}

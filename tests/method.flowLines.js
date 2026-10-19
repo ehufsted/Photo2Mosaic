@@ -6,6 +6,7 @@ import { pieceGeometry } from '../src/core/units.js';
 import { lattice } from '../src/core/lattice.js';
 import { pointSeg } from '../src/core/geom.js';
 import { blendedField } from '../src/core/streamlines.js';
+import { generateSample } from '../src/app/samples.js';
 import { runPipeline } from '../src/pipeline.js';
 
 const PAL = ['#222222', '#eeeeee', '#c03020', '#2050c0'];
@@ -158,6 +159,19 @@ export function run() {
   const at01 = share(0.1), at10 = share(10);
   check('Flat below is in control: soft stripes count as image at 0.1% and as flat at 10%', at01 > 0.9 && at10 < 0.1,
     `stripes following the image: ${num(100 * at01, 0)}% at 0.1%, ${num(100 * at10, 0)}% at 10%`);
+
+  // compact courses: main flow lines and courses parallel to them
+  const sphere = generateSample('sphere').color;
+  const follow = flowLines.layout(ctx(sphere, 'square'));
+  const compact = flowLines.layout(ctx(sphere, 'square', { courses: 'compact' }));
+  check('compact courses: the sphere holds at least 10 points more of a full lattice than following the field', compact.tiles.length >= follow.tiles.length + 0.1 * 256,
+    `${compact.tiles.length} against ${follow.tiles.length} (lattice 256; measured 216 against 167 when written)`);
+  check('compact courses: no gap below the least gap, and the main lines are shown as guides', tileGaps(compact.tiles, 3 * P).min >= 1.5 - 1e-7 &&
+    compact.debug.guide && compact.debug.guide.length > 20 && /main lines/.test(compact.notes.join(' ')), compact.notes.find((t) => /main lines/.test(t)));
+  const cf = flowLines.layout(ctx(flatRGBA(400, 300, [120, 120, 120]), 'square', { courses: 'compact' }));
+  check('compact courses on a flat image: horizontal rows (within 3°; the field bends a little at the border), within 3% of the lattice count', Math.abs(cf.tiles.length - lat) <= 0.03 * lat &&
+    cf.tiles.filter((t) => t.row >= 0).every((t) => diff90(squareAngle(t), 0) < 3), `${cf.tiles.length} vs ${lat}; off: ${cf.tiles.filter((t) => t.row >= 0 && diff90(squareAngle(t), 0) >= 3).map((t) => `(${num(t.cx, 0)},${num(t.cy, 0)}) row ${t.row} ${num(diff90(squareAngle(t), 0), 1)}°`).join(" ")}`);
+  check('compact courses: deterministic', JSON.stringify(flowLines.layout(ctx(sphere, 'square', { courses: 'compact' })).tiles) === JSON.stringify(compact.tiles));
 
   // the sweep
   for (const img of [['circles', radial], ['wavy', wavy]]) {

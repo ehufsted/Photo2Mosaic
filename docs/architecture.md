@@ -108,6 +108,19 @@ an orbit twice) and constant spacing. Two constants were set by measurement:
   pitch from its neighbour has only 0.05 pitch of slack before d_test stops it,
   so any drift against that neighbour over a revolution ends it first; the same
   stop makes the wedges.
+- *Compact courses* ("Parallel to main lines") are the packing fix that worked.
+  Main lines are picked from the traced lines, strongest first (the field's
+  strength summed along each), taking a line only if 70% of it is a guide
+  spacing from every main line so far; courses are then the level lines of the
+  distance from them at whole pitches (core/levels.js, shared with Andamento),
+  so they are a pitch apart by construction and the wedges go. Tiles as a share
+  of a lattice's, follow / compact (main lines every 6): circles 74 / 81%, wavy
+  80 / 79% (85% at 10), sphere 65 / 84%, rings 76 / 80% (82% at 10); the cost,
+  the strength-weighted mean angle off the field, 0.3-0.4° / 4.7-8.4° (10° on
+  rings at 10). Main lines every 3 pitches gave the density back (75-77%): main
+  lines that close bring back the streamlines' own wedges. A main line's ends
+  leave a seam where the courses from each end meet, as outlines do in
+  Andamento. Not the default: following the field is what Flow lines is for.
 - *Flat below* gates the field by energy against the STRONGEST edge, default 1%.
   Gated against the 90th percentile (as HalftoneCuttable's steer.js does), a small
   subject on a plain backdrop left the percentile on the backdrop's faint
