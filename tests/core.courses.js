@@ -87,6 +87,20 @@ export function run() {
   check('pools: added tiles are turned to dirAt', right.every((t) => diff90(squareAngle(t), (0.3 * 180) / Math.PI) < 1e-6));
   check('pools: no two tiles closer than the grout', tileGaps(fill.tiles, 3 * P).min >= g - 1e-7);
 
+  // halves in the gaps left
+  const ringsWhole = tilesFromCourses({ ...base, shape: 'square', courses: rings(0, 5), fillPools: true, minGap: 1.5 });
+  const ringsHalf = tilesFromCourses({ ...base, shape: 'square', courses: rings(0, 5), fillPools: true, minGap: 1.5, halves: true });
+  const areaOf = (L) => L.tiles.reduce((u, t) => u + area(t.pts), 0);
+  const hs = ringsHalf.tiles.filter((t) => t.cut);
+  check('halves fill gaps whole tiles cannot: more tile area, none closer than the least gap', hs.length > 0 && areaOf(ringsHalf) > areaOf(ringsWhole) &&
+    tileGaps(ringsHalf.tiles, 3 * P).min >= 1.5 - 1e-7, `${hs.length} halves; tile area ${num(areaOf(ringsWhole), 0)} → ${num(areaOf(ringsHalf), 0)} mm²`);
+  const legs = s - (Math.SQRT2 / 2) * g;
+  check('the halves are the cut shapes: (s − g)/2 × s rectangles and right triangles with legs s − 0.71·g', hs.every((t) =>
+    t.cut === 'straight' ? Math.abs(area(t.pts) - (s * (s - g)) / 2) < 1e-6 : Math.abs(area(t.pts) - (legs * legs) / 2) < 1e-6));
+  check('every whole tile from before is still there (halves only fill what is left)', ringsWhole.tiles.every((t, i) => ringsHalf.tiles[i].cx === t.cx && ringsHalf.tiles[i].cy === t.cy));
+  const ringsC = tilesFromCourses({ ...base, shape: 'circle', courses: rings(0, 5), halves: true });
+  check('circles do not take halves', ringsC.tiles.every((t) => !t.cut));
+
   // cells
   const sumA = R.tiles.reduce((a, t) => a + area(t.cell), 0);
   check('cells tile the piece (areas sum to W × H)', Math.abs(sumA - W * H) < 1e-6 * W * H, `${num(sumA, 3)} of ${W * H}`);
