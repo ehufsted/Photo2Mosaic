@@ -671,6 +671,8 @@ function updateStats() {
   setStat('statMean', st.meanDE.toFixed(1), st.meanDE > 10 ? 'warn' : '');
   setStat('statP95', st.p95DE.toFixed(1), st.p95DE > 20 ? 'warn' : '');
   setStat('statOver', st.over.toLocaleString(), st.over ? 'bad' : '');
+  $('gapWrap').hidden = !st.gaps;
+  if (st.gaps) setStat('statGaps', `${L(st.gaps.min, 2)} / ${L(st.gaps.median, 2)} / ${L(st.gaps.p90, 2)} ${unitLabel()}`);
   const notes = plan.notes.slice();
   notes.push(`margins ${L(st.margins.x)} × ${L(st.margins.y)} ${unitLabel()}`);
   $('methodNote').textContent = notes.join(' · ');

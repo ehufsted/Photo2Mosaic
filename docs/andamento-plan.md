@@ -2,6 +2,11 @@
 
 Branch `andamento`, from `main` at `c6f5a3d`.
 
+**Status (2026-10-19): implemented**, steps 1-5. What was measured on the way
+(and changed from this plan) is in `docs/architecture.md`, "Courses": courses
+are walked rather than slotted, d_test is 0.95 (not 0.8), and Flow lines gates
+flat areas against the strongest edge with a Flat below setting.
+
 ## Goal
 
 *Andamento* is the flow of the courses (rows of tiles) in a mosaic. Classical

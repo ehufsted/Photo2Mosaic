@@ -24,6 +24,7 @@ import { sizesInUse, sizeIndex, hasLimits } from './core/tiles.js';
 import { area } from './core/geom.js';
 import { bom } from './core/bom.js';
 import { byId } from './methods/index.js';
+import { tileGap } from './core/courses.js';
 
 /**
  * @param {{width,height,data}} rgba
@@ -126,7 +127,16 @@ export function runPipeline(rgba, settings, methodId, params, opts = {}) {
       margins: lay.margins || lay.lattice.margins,
     },
   };
-  if (lay.debug) plan.debug = lay.debug;
+  if (lay.debug) {
+    plan.debug = lay.debug;
+    // courses do not fix the grout as a lattice does, so measure it: the exact
+    // gap to every neighbour (tiles whose cells share an edge)
+    const gaps = [];
+    lay.nbrs.forEach((ns, i) => { for (const j of ns) if (j > i) gaps.push(tileGap(lay.tiles[i], lay.tiles[j])); });
+    gaps.sort((a, b) => a - b);
+    const at = (p) => (gaps.length ? gaps[Math.min(gaps.length - 1, Math.floor(p * gaps.length))] : NaN);
+    plan.stats.gaps = { min: at(0), median: at(0.5), p90: at(0.9) };
+  }
   plan.bom = bom(plan, s);
   return plan;
 }

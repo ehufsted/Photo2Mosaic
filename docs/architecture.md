@@ -9,8 +9,12 @@ header explains its reasoning; this page is what holds across modules.
 shim/      image resize, mulberry32 (copied verbatim from HalftoneCuttable)
 core/      units, color, geom (convex polygons), lattice, sample (image means),
            tiles (the tile-set model), assign (colors), sections, bom, svg,
-           printout (the printable plan)
-methods/   one module per layout (lattice, mixed); imports core/ only
+           printout (the printable plan); for the course methods: courses
+           (courses -> tiles), edges (guide lines), streamlines (the flow
+           tracer), and, copied verbatim, edt, contour, voronoi and polygon
+           (HalftoneCuttable) and field (HalftoneWebPAL-1)
+methods/   one module per layout (lattice, mixed, andamento, flowLines);
+           imports core/ only
 pipeline.js  the whole chain; imports methods/ and core/
 worker.js  wraps pipeline.js
 app.js     UI; the only DOM user (plus svg.downloadFile)
@@ -29,7 +33,67 @@ the preview, the number map, the templates and every export draw the same thing 
 any scale. A new layout (andamento, packing) is a new method and needs no changes
 downstream.
 
-## Grout is by construction
+## Courses: Andamento and Flow lines
+
+Both methods only decide where COURSES run (polylines in mm, with a priority);
+`core/courses.js` turns courses into tiles the same way for both, so they share
+every rule below. A course method's layout carries `debug` (its courses, and
+Andamento's guide pixels) for the Guides view, and the pipeline measures the gaps
+actually laid, since courses do not fix them the way a lattice does.
+
+- **Courses are clipped first** to where a tile's centre can go (the piece less
+  the edge gap, less half a tile). Otherwise a course running to the border puts
+  its end tiles across the edge gap, and moving them shifts the whole course.
+- **Courses are walked, not slotted.** A tile goes a pitch on from the last one;
+  if it would collide it creeps forward a sixteenth of a pitch at a time. Fixed
+  slots a pitch apart failed on every curve: squares a pitch apart along a ring
+  bring their inner corners together (0.6 mm apart on a 44 mm ring of 10 mm
+  squares), so they collided with their own neighbours, and coverage on a disc
+  was 68% of a lattice's against 83% walked.
+- **Priority decides convergences.** Courses are walked in priority order (for
+  Andamento the innermost first; for Flow lines the order the lines were traced,
+  strongest edges first), so an outline is hugged and the course that meets it
+  gives way.
+- **Least gap is the grout's floor on curves.** On a course of radius r, a
+  square's corners stand about s²/8r proud of its face, so courses exactly a
+  pitch apart come closer than the grout wherever corners meet faces, and
+  sliding cannot help a radial squeeze. Measured on rings of radius 1.8-6.6 tiles
+  (room for about 107): 54 squares at the full grout, 97 at 75% (the default),
+  100 at 50%; circles barely notice. Straight courses still get the full grout.
+- **Pools are filled from a distance transform** of the free space (taken: within
+  the least gap of a tile, or outside the edge gap), most room first, each new
+  tile placed only if it passes the same exact test, turned to the method's
+  direction there.
+- **Cells are Voronoi cells of the tile centres,** clipped to the piece. They tile
+  it, so every bit of grout, pools included, counts against some tile's color
+  match. A square turned 45° to its neighbour can reach past their bisector, so a
+  cell holds its tile's centre and almost all of it, not always every corner.
+- **Sections by position:** a grid over the tile centres in mm, bands of S less
+  the widest tile, so each section fits its sheet by construction; seams zig-zag
+  along the grout.
+
+**Andamento** courses are the level lines d = (k + ½)·P of the distance from the
+guide lines (an exact distance transform, lightly blurred so courses round inside
+corners). Guide lines are edges (blur, gradient over all three channels in
+encoded values, non-maximum suppression, a threshold relative to the 99th
+percentile) or color-region boundaries, with pieces shorter than a few tiles
+dropped (8-connected, or every diagonal line falls apart into pixels).
+
+**Flow lines** courses are evenly spaced streamlines (Jobard & Lefer) of the
+structure-tensor field, adapted from HalftoneWebPAL-1 with its fixes kept (doubled
+angles, the sign rule, the full-spacing seed test, no self-approach, no tracing
+an orbit twice) and constant spacing. Two constants were set by measurement:
+- *d_test* (how close a growing line may run to another) is 0.95 of a pitch. Tiles
+  cannot use a stretch of line nearer than a pitch to its neighbour, and at 1.0
+  lines seeded a pitch away stop at once. Coverage on circles / wavy stripes:
+  64-71% at 0.5, 74 / 80% at 0.95, 70 / 77% at 1.0.
+- *Flat below* gates the field by energy against the STRONGEST edge, default 1%.
+  Gated against the 90th percentile (as HalftoneCuttable's steer.js does), a small
+  subject on a plain backdrop left the percentile on the backdrop's faint
+  shading, and a clean vignette steered 93% of the backdrop's lines into its
+  contours. Noise alone never did: smoothed, it has no direction.
+
+## Grout is by construction (the lattice methods)
 
 **A tile is its cell inset by grout/2, and cells tile the plane.** Two tiles whose
 cells share an edge are then exactly one grout width apart along it, and no two
@@ -90,6 +154,14 @@ edge to edge. It is only 1:1 when printed at 100%, which the 50 mm bar checks.
 
 ## Traps
 
+- **A square's angle cannot tell rows from columns.** Squares look the same
+  turned 90°, so a test that checks squares' angles cannot see a course that
+  should be horizontal running vertically. Check the courses' own directions
+  (mod 180°), as the Flow lines backdrop test does.
+- **Fixtures must be the right scale for the smoothing.** The field smoothing
+  (two tiles) spreads a small subject's edge over a ring several tiles wide, so
+  on a 200 mm test piece even a 4 mm dot held the 90th percentile and hid the
+  backdrop bug; it took a 15 mm dot on a 600 mm piece, the realistic case.
 - **Test fixtures alias.** Per-pixel noise averages out flat over a 12 mm cell, and
   a regular checker aliases against the lattice (a cell centred on a checker corner
   reads exactly 50% gray), so both legitimately merge in Mixed sizes. The harness

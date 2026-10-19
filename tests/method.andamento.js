@@ -99,6 +99,9 @@ export function run() {
   const a = runPipeline(disc, set, 'andamento', defaultsFor(andamento));
   const b = runPipeline(disc, set, 'andamento', defaultsFor(andamento));
   check('pipeline: deterministic', JSON.stringify(a) === JSON.stringify(b), `${a.tiles.length} tiles`);
+  const gs = a.stats.gaps;
+  check('pipeline: gap stats for a course layout; the smallest is at least the least gap, the median about the grout', gs && gs.min >= 1.5 - 1e-6 && gs.median >= 2 - 1e-6 && gs.median < 2 * 2,
+    gs ? `min ${num(gs.min, 2)}, median ${num(gs.median, 2)}, 90% ${num(gs.p90, 2)} mm` : 'none');
   const inside = a.tiles.filter((t) => Math.hypot(t.cx - CX, t.cy - CY) < R0 - P);
   check('pipeline: tiles inside the disc are the dark color', inside.length > 10 && inside.every((t) => t.t === 0), `${inside.length} inside`);
   const latShare = lattice('square', 10, 2, 200, 150, 2).cells.length * 100 / (200 * 150);
