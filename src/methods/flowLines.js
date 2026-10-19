@@ -15,6 +15,14 @@
 // as a share of a lattice's, on concentric circles / wavy stripes:
 //   0.5: 64 / 71%   0.7: 62 / 71%   0.85: 66 / 71%   0.9: 66 / 71%
 //   0.95: 74 / 80%  1.0: 70 / 77%
+//
+// FLAT BELOW defaults to 1% of the strongest edge (core/streamlines.js has why
+// it is the strongest edge). Chosen as the value that keeps a real photo where
+// the old 90th-percentile gate had it: the share of the image whose lines
+// follow the image (weight over 0.5) was, at 0.2 / 0.5 / 1 / 2 / 5%:
+//   rhino photo 49 / 41 / 31 / 26 / 13% (the old gate: 29%)
+//   wavy stripes and circles 100% and 92% at all of them (old: the same)
+//   vignette backdrop, 15 mm dot on 600 mm: 1% or less (old: 96%)
 
 import { blendedField, traceStreamlines } from '../core/streamlines.js';
 import { tilesFromCourses } from '../core/courses.js';
@@ -30,6 +38,10 @@ export default {
   blurb: 'Evenly spaced courses that follow the direction the image runs everywhere (hair, fur, water, wood), with tiles turned along them. Where the image is flat, rows run at the chosen angle. Squares and circles. The Guides view shows the lines.',
   params: [
     { key: 'smooth', label: 'Field smoothing', type: 'range', min: 0.5, max: 8, step: 0.25, def: 2, unit: 'tiles', dp: 2, hint: 'larger follows only the main forms; smaller follows fine detail' },
+    {
+      key: 'flat', label: 'Flat below', type: 'range', min: 0.1, max: 10, step: 0.1, def: 1, unit: '%', dp: 1,
+      hint: 'where the image changes less than this share of its strongest edge, it counts as flat and rows run at the flat-area angle (fading in up to ten times this)',
+    },
     { key: 'flatAngle', label: 'Angle in flat areas', type: 'range', min: 0, max: 180, step: 5, def: 0, unit: '°', hint: 'row direction where the image has no direction of its own: 0 is horizontal' },
     { key: 'shortest', label: 'Shortest line', type: 'range', min: 1, max: 20, step: 1, def: 3, unit: 'tiles' },
     LEAST_GAP, FILL, { ...DITHER, def: 0.3 },
@@ -45,6 +57,7 @@ export default {
       rGradient: 0.5 * size * k,
       rTensor: (params.smooth ?? 2) * size * k,
       flatAngle: ((params.flatAngle ?? 0) * Math.PI) / 180,
+      flat: (params.flat ?? 1) / 100,
     });
     const inR = size / 2;
     const box = [s.edge + inR, s.edge + inR, W - s.edge - inR, H - s.edge - inR];

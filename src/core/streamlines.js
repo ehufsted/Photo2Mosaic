@@ -25,9 +25,16 @@
 //
 // FLAT AREAS. Coherence (λ1 − λ2)/(λ1 + λ2) is scale-free, so a nearly flat
 // patch with a faint bias reads as fully coherent. The field is therefore
-// blended toward the flat angle by coherence × an energy gate (zero below 2% of
-// the image's 90th-percentile tensor energy, full from 20%), as HalftoneCuttable's
-// steer.js gates it.
+// blended toward the flat angle by coherence × an energy gate: zero below
+// `flat` × the image's STRONGEST (smoothed) tensor energy, rising to full at ten
+// times that. Measured against the strongest edge, not a percentile:
+// HalftoneCuttable's steer.js gates on the 90th percentile, and here that
+// failed exactly where it matters. A small subject on a plain backdrop leaves
+// most of the image backdrop, so the 90th percentile lands on whatever faint
+// shading the backdrop has, and a clean vignette (25 levels toward the corners)
+// then steered 93% of the backdrop's line length into its contours (15 mm dot
+// on a 600 mm piece, tests/method.flowLines.js). Noise alone never did: smoothed,
+// it has no direction, and coherence fades it to the flat angle.
 
 import { structureTensorField } from './field.js';
 import { toEncoded, luminance } from './color.js';
@@ -35,7 +42,9 @@ import { toEncoded, luminance } from './color.js';
 /**
  * The blended direction field on the sampler's raster.
  * @param {{w, h, data: Float32Array[3]}} S  the sampler's linear planes
- * @param {{rGradient:number, rTensor:number, flatAngle:number}} o  px, px, radians
+ * @param {{rGradient:number, rTensor:number, flatAngle:number, flat:number}} o
+ *   px, px, radians; flat = the share of the strongest energy below which the
+ *   image counts as flat (default 0.01)
  * @returns {{w, h, cx: Float32Array, cy: Float32Array, strength: Float32Array}}
  *   cx, cy the unit doubled-angle TANGENT; strength the gate × coherence (0..1)
  */
@@ -47,15 +56,16 @@ export function blendedField(S, o) {
   const f = structureTensorField(im, Math.max(0.5, o.rGradient), Math.max(1, o.rTensor));
   const energy = new Float32Array(n);
   for (let i = 0; i < n; i++) energy[i] = f.t11[i] + f.t22[i];
-  const sorted = Float32Array.from(energy).sort();
-  const e90 = sorted[Math.floor(0.9 * (n - 1))] || 0;
+  let eMax = 0;
+  for (let i = 0; i < n; i++) if (energy[i] > eMax) eMax = energy[i];
+  const lo = (o.flat ?? 0.01) * eMax, hi = Math.min(eMax, 10 * lo);
   const fx = Math.cos(2 * o.flatAngle), fy = Math.sin(2 * o.flatAngle);
   const cx = new Float32Array(n), cy = new Float32Array(n), strength = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const a = f.t11[i], b = f.t12[i], d = f.t22[i];
     const spread = Math.hypot(a - d, 2 * b), trace = a + d;
     const coh = trace > 0 ? spread / trace : 0;
-    const gate = e90 > 0 ? Math.max(0, Math.min(1, (energy[i] / e90 - 0.02) / 0.18)) : 0;
+    const gate = eMax > 0 ? Math.max(0, Math.min(1, (energy[i] - lo) / Math.max(1e-30, hi - lo))) : 0;
     const wgt = coh * gate;
     // the tensor's doubled vector points along the GRADIENT; the tangent is a
     // quarter turn from it, which doubles to a half turn: negate

@@ -5,13 +5,14 @@ import { makeSampler } from '../src/core/sample.js';
 import { pieceGeometry } from '../src/core/units.js';
 import { lattice } from '../src/core/lattice.js';
 import { pointSeg } from '../src/core/geom.js';
+import { blendedField } from '../src/core/streamlines.js';
 import { runPipeline } from '../src/pipeline.js';
 
 const PAL = ['#222222', '#eeeeee', '#c03020', '#2050c0'];
 const P = 12, CX = 100, CY = 75;
 
-function ctx(img, shape, params = {}) {
-  const s = { ...plain, shape, tiles: tileSet(PAL, 10), grout: 2, edge: 2 };
+function ctx(img, shape, params = {}, extra = {}) {
+  const s = { ...plain, shape, tiles: tileSet(PAL, 10), grout: 2, edge: 2, ...extra };
   const geo = pieceGeometry(img, s);
   return { s, params: { ...defaultsFor(flowLines), ...params }, W: geo.W, H: geo.H, shape, sizes: [10], sampler: makeSampler(img, geo, 12) };
 }
@@ -101,6 +102,62 @@ export function run() {
 
   const Lc = flowLines.layout(ctx(wavy, 'circle'));
   check('wavy stripes, circles: no gap below the least gap', tileGaps(Lc.tiles, 3 * P).min >= 1.5 - 1e-7, `${Lc.tiles.length} circles`);
+
+  // a small subject on a plain backdrop with a gentle, clean vignette
+  // (light falling off by 25 levels toward the corners). Noise alone is
+  // harmless: smoothed, it has no direction, so coherence fades it to the flat
+  // angle. A vignette is faint but coherent, and with a subject this small the
+  // image's 90th-percentile energy IS the vignette, so it once steered the lines
+  // into its contours. Measured against the strongest edge, it is flat.
+  // 600 × 450 mm, a 15 mm dot: small next to the piece and the field smoothing
+  const logo = makeRGBA(600, 450, (x, y) => {
+    const mx = x + 0.5, my = y + 0.5;
+    const vig = 245 - 25 * (((mx - 300) / 300) ** 2 + ((my - 225) / 225) ** 2) / 2;
+    const v = Math.hypot(mx - 90, my - 90) < 15 ? 30 : vig;
+    return [v, v, v];
+  });
+  const offShare = (flatPct) => {
+    const Ll = flowLines.layout(ctx(logo, 'square', { flatAngle: 0, flat: flatPct }, { widthMm: 600 }));
+    let lenAll = 0, lenOff = 0;
+    for (const c of Ll.debug.courses) {
+      for (let q = 0; q + 3 < c.pts.length; q += 2) {
+        const mx = (c.pts[q] + c.pts[q + 2]) / 2, my = (c.pts[q + 1] + c.pts[q + 3]) / 2;
+        if (Math.hypot(mx - 90, my - 90) < 15 + 4 * P) continue;
+        const dx = c.pts[q + 2] - c.pts[q], dy = c.pts[q + 3] - c.pts[q + 1], L = Math.hypot(dx, dy);
+        const a = Math.abs((Math.atan2(dy, dx) * 180) / Math.PI) % 180;
+        lenAll += L;
+        if (Math.min(a, 180 - a) > 5) lenOff += L;
+      }
+    }
+    return { lenAll, share: lenOff / lenAll };
+  };
+  // (the LINES' directions, mod 180°: squares look the same turned 90°, so their
+  // angles cannot tell a horizontal row from a vertical contour)
+  const atDefault = offShare(1);
+  check('small subject on a softly shaded backdrop: lines on the backdrop are flat-angle rows (95% of their length within 5°)', atDefault.lenAll > 5000 && atDefault.share <= 0.05,
+    `${num(100 * atDefault.share, 1)}% of ${num(atDefault.lenAll, 0)} mm more than 5° off horizontal at Flat below 1%`);
+  // Flat below is in control: soft stripes (25 levels, period 25 mm) beside the
+  // dot are middling structure, about a tenth of the dot's edge energy. At 0.1%
+  // they count as image; at 10% they are flat.
+  const stripes = makeRGBA(600, 450, (x, y) => {
+    const v = Math.hypot(x + 0.5 - 90, y + 0.5 - 90) < 15 ? 30 : 200 + 25 * Math.sin((y + 0.5) / 4);
+    return [v, v, v];
+  });
+  const share = (flatPct) => {
+    const c = ctx(stripes, 'square', {}, { widthMm: 600 }), S = c.sampler, k = S.pxPerMm;
+    const F = blendedField(S, { rGradient: 5 * k, rTensor: 20 * k, flatAngle: 0, flat: flatPct / 100 });
+    let n = 0, on = 0;
+    for (let y = 0; y < F.h; y++) {
+      for (let x = 0; x < F.w; x++) {
+        if (Math.hypot((x + 0.5) / k - 90, (y + 0.5) / k - 90) < 80) continue;
+        n++; if (F.strength[y * F.w + x] > 0.5) on++;
+      }
+    }
+    return on / n;
+  };
+  const at01 = share(0.1), at10 = share(10);
+  check('Flat below is in control: soft stripes count as image at 0.1% and as flat at 10%', at01 > 0.9 && at10 < 0.1,
+    `stripes following the image: ${num(100 * at01, 0)}% at 0.1%, ${num(100 * at10, 0)}% at 10%`);
 
   // the sweep
   for (const img of [['circles', radial], ['wavy', wavy]]) {
