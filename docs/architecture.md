@@ -50,6 +50,15 @@ actually laid, since courses do not fix them the way a lattice does.
   bring their inner corners together (0.6 mm apart on a 44 mm ring of 10 mm
   squares), so they collided with their own neighbours, and coverage on a disc
   was 68% of a lattice's against 83% walked.
+- **Spacing along a course was tried and left as the walk.** Two alternatives,
+  measured as tiles placed (Mona Lisa / Starry Night at 600 mm, 10 mm tiles,
+  Andamento and Flow lines): justifying each free stretch with uniform spacing
+  lost 4-21% (a stretch's spacing must suit its tightest curve, so one bend
+  spreads the whole stretch, where the walk creeps only where it must);
+  walking at tile + least gap instead of tile + grout changed counts by -11 to
+  +12 (within 1%). The walk's joints along courses already average 1.8-2.0 mm at
+  a 2 mm grout: courses are nearly full, and what is lost is where courses
+  converge, not along them.
 - **Priority decides convergences.** Courses are walked in priority order (for
   Andamento the innermost first; for Flow lines the order the lines were traced,
   strongest edges first), so an outline is hugged and the course that meets it
@@ -126,6 +135,42 @@ an orbit twice) and constant spacing. Two constants were set by measurement:
   subject on a plain backdrop left the percentile on the backdrop's faint
   shading, and a clean vignette steered 93% of the backdrop's lines into its
   contours. Noise alone never did: smoothed, it has no direction.
+
+## Cut tiles
+
+- **A half is its half-cell inset by grout/2**, the same rule as a whole tile,
+  so a cut is a full grout joint and every grout argument (and the harness's
+  exact-gap checks) holds unchanged. Diagonal half: legs s − 0.71·g; straight
+  half: s × (s − g)/2.
+- **Splitting decides geometry, not colors.** core/cuts.js compares the whole
+  tile with its four splits using each part's nearest color as seen with its
+  grout; the parts then go through the pipeline like any tiles. A split counts
+  only if its halves' nearest colors differ: a cut adds a grout line, which over
+  light grout alone made pale areas match better and cut tiles into two halves
+  of one color. If dithering still gives both halves one color, the pipeline
+  puts the whole tile back (pieces carry `parent` and `whole`).
+- **Cut cost defaults to 1 ΔE**, measured: per-tile gains above 2 are rare; on
+  the rhino, costs none / 0 / 1 / 2 / 3 gave 0 / 131 / 69 / 24 / 7 cuts and mean
+  ΔE 5.92 / 4.95 / 5.27 / 5.63 / 5.82.
+- **Stock:** greedy assignment counts a half as half a tile; the optimal flow
+  counts each piece as a tile (pieces of two sizes break the transportation
+  problem), so with halves it never exceeds the stock but may leave some unused.
+  The BOM counts tiles as whole pieces + ⌈halves / 2⌉ per color and cut.
+- **Border halves** fit only on one side: untrimmed tiles leave under a pitch,
+  and a strip needs half of one, so with at least half a pitch left one strip
+  goes on (the field, strip included, is centred) and the margin stays within a
+  quarter pitch of the edge gap; the corner would need a quarter tile and stays
+  empty.
+- **Halves in course gaps** come after whole tiles, and stay aligned with the
+  courses: first IN LINE (each course walked again; a straight half, long side
+  across the course, wherever one fits on the course line), then FREE in what
+  is left, turned to the nearest course tile rather than the method's field
+  (which differs near convergences and with compact courses), straight before
+  diagonal (diagonals can be switched off). Most open stretches along a course
+  are where it converges on its neighbour, so the band narrows and few halves
+  fit in line there (Mona Lisa: 61 in line, 375 free). The gap test's quick
+  bounds use each piece's own inscribed and circumscribed radii (a half holds a
+  smaller disc than a tile).
 
 ## Grout is by construction (the lattice methods)
 

@@ -32,6 +32,14 @@ export const LEAST_GAP = {
   hint: 'how close tiles may come where courses curve tightly, as a share of the grout width; straight courses always get the full width',
 };
 export const FILL = { key: 'fill', label: 'Fill gaps where courses meet', type: 'checkbox', def: true };
+export const HALVES = {
+  key: 'halves', label: 'Fill gaps with half tiles', type: 'checkbox', def: false,
+  hint: 'then fill what is left with cut halves: in line with the courses first, then in the gaps between them', when: (p, env) => env.shape === 'square',
+};
+export const DIAG_HALVES = {
+  key: 'diagHalves', label: 'Diagonal halves in gaps', type: 'checkbox', def: true,
+  hint: 'free halves may also be diagonal (tried after straight ones)', when: (p, env) => env.shape === 'square' && p.halves,
+};
 
 export default {
   id: 'andamento',
@@ -47,7 +55,7 @@ export default {
     { key: 'shortest', label: 'Shortest guide', type: 'range', min: 0, max: 20, step: 1, def: 3, unit: 'tiles', hint: 'guides shorter than this are ignored' },
     { key: 'background', label: 'Background', type: 'select', def: 'echo', options: [['echo', 'Echo outlines'], ['rows', 'Straight rows']] },
     { key: 'outline', label: 'Outline courses', type: 'range', min: 1, max: 6, step: 1, def: 2, when: (p) => p.background === 'rows', hint: 'courses round each outline before the rows start' },
-    LEAST_GAP, FILL, { ...DITHER, def: 0.3 },
+    LEAST_GAP, FILL, HALVES, DIAG_HALVES, { ...DITHER, def: 0.3 },
   ],
   layout(ctx) {
     const { s, params, W, H, shape, sizes, sampler } = ctx;
@@ -97,7 +105,7 @@ export default {
 
     const lay = tilesFromCourses({
       courses, shape, size, grout: g, W, H, edge: s.edge, sectionMm: s.sectionMm,
-      minGap: (params.leastGap ?? 0.75) * g, fillPools: params.fill !== false, dirAt,
+      minGap: (params.leastGap ?? 0.75) * g, fillPools: params.fill !== false, halves: !!params.halves, diagHalves: params.diagHalves !== false, dirAt,
     });
     lay.notes = notes.concat(lay.notes);
     // the guide pixels, as points in mm, for the Guides view

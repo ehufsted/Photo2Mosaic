@@ -15,6 +15,7 @@ import * as sample from './core.sample.js';
 import * as assign from './core.assign.js';
 import * as tiles from './core.tiles.js';
 import * as mixed from './method.mixed.js';
+import * as cutsT from './core.cuts.js';
 import * as andamentoT from './method.andamento.js';
 import * as flowT from './method.flowLines.js';
 import * as flowReport from './report.flowPacking.js';
@@ -37,6 +38,7 @@ export const SECTIONS = [
   ['core.assign', assign],
   ['core.tiles', tiles],
   ['method.mixed', mixed],
+  ['core.cuts', cutsT],
   ['method.andamento', andamentoT],
   ['method.flowLines', flowT],
   ['report.flowPacking', flowReport],

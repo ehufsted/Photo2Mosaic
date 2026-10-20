@@ -33,7 +33,7 @@ import { lattice } from '../core/lattice.js';
 import { sectionGrid } from '../core/sections.js';
 import { inset, rect, orient, area } from '../core/geom.js';
 import { rgbToOKLab, deltaE, hexToLinear, mixLinear } from '../core/color.js';
-import { fromLattice, serpentine, DITHER } from './lattice.js';
+import { fromLattice, serpentine, DITHER, CUT, CUT_COST, BORDER, withCuts } from './lattice.js';
 import { sizeIndex } from '../core/tiles.js';
 import { lenText } from '../core/units.js';
 
@@ -68,14 +68,14 @@ export default {
       key: 'slack', label: 'Color slack', type: 'range', min: 0, max: 20, step: 0.5, def: 3, unit: 'ΔE', dp: 1,
       hint: 'how much worse the best large color may match a flat area than the best small color would',
     },
-    DITHER,
+    CUT, CUT_COST, BORDER, DITHER,
   ],
   layout(ctx) {
     const { s, params, W, H, shape, sizes, sampler } = ctx;
     const g = s.grout;
     const s0 = sizes[0];
     const len = (v) => lenText(v, s.units);
-    const lat = lattice(shape, s0, g, W, H, s.edge, {});
+    const lat = lattice(shape, s0, g, W, H, s.edge, { borderHalves: !!params.borderHalves });
     const notes = [];
     if (shape !== 'square' && shape !== 'triangle') {
       if (sizes.length > 1) notes.push(`${shape}s do not subdivide, so only ${len(s0)} is laid; mixed sizes are for squares and triangles`);
@@ -83,7 +83,7 @@ export default {
     }
     if (sizes.length < 2) {
       notes.push('only one size in use, so this is a regular lattice');
-      return fromLattice(lat, s, false, notes);
+      return withCuts(fromLattice(lat, s, false, notes), ctx);
     }
     const sections = sectionGrid(lat, s.sectionMm, false);
     const cells = lat.cells;
@@ -148,14 +148,14 @@ export default {
     cells.forEach((c, i) => {
       if (used[i] >= 0) return;
       tileOf[i] = tiles.length;
-      tiles.push({ ...c.tile, cell: c.cell, cx: c.cx, cy: c.cy, size: s0, sizeIdx: 0, row: c.row, base: [i], sec: sections.secOf[i] });
+      tiles.push({ ...c.tile, cell: c.cell, cx: c.cx, cy: c.cy, size: s0, sizeIdx: 0, row: c.row, base: [i], sec: sections.secOf[i], ...(c.cut ? { cut: c.cut } : {}) });
     });
     const nbrs = tiles.map((t, k) => {
       const set = new Set();
       for (const i of t.base) for (const j of lat.nbrs[i]) if (tileOf[j] !== k) set.add(tileOf[j]);
       return [...set].sort((a, b) => a - b);
     });
-    return { tiles, nbrs, order: serpentine(tiles), sections, notes, lattice: lat };
+    return withCuts({ tiles, nbrs, order: serpentine(tiles), sections, notes, lattice: lat }, ctx);
   },
 };
 
@@ -167,7 +167,7 @@ function squareBlocks(lat, n) {
     for (let i = 0; i < n && ids.length === i * n; i++) {
       for (let j = 0; j < n; j++) {
         const k = lat.key.get(`${c.row + i},${c.col + j}`);
-        if (k === undefined) break;
+        if (k === undefined || lat.cells[k].cut) break;
         ids.push(k);
       }
     }
