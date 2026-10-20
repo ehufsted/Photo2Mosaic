@@ -14,6 +14,7 @@ import * as lattice from './core.lattice.js';
 import * as sample from './core.sample.js';
 import * as assign from './core.assign.js';
 import * as tiles from './core.tiles.js';
+import * as palette from './core.palette.js';
 import * as mixed from './method.mixed.js';
 import * as cutsT from './core.cuts.js';
 import * as andamentoT from './method.andamento.js';
@@ -37,6 +38,7 @@ export const SECTIONS = [
   ['core.sample', sample],
   ['core.assign', assign],
   ['core.tiles', tiles],
+  ['core.palette', palette],
   ['method.mixed', mixed],
   ['core.cuts', cutsT],
   ['method.andamento', andamentoT],

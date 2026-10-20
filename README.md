@@ -8,6 +8,12 @@ templates to lay it on.
   mosaic, in as many colors and sizes as you like. Enter colors by hex, or sample
   them from a photo of your actual tiles. Give a count to any type you are limited
   to; leave it blank for "as many as needed".
+- **Tiles from the image:** *From image…* in Tiles extracts N colors from the
+  picture (k-means in OKLab, repeatable) and makes a tile type of each, replacing
+  the set or adding to it: a starting palette, or a shopping list to match real
+  tiles against. *Allow for the grout* picks each tile so that, mixed with its
+  grout as the eye sees it, it looks like the image's color; colors no tile can
+  show over that grout are marked.
 - **Untrimmed:** no tile is ever cut. Tiles sit on the shape's own lattice with one
   grout width between neighbours, and any that would cross the edge gap are left
   out.

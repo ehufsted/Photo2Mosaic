@@ -149,6 +149,10 @@
   .picked { display: flex; align-items: center; gap: 10px; }
   .picked .big { width: 48px; height: 32px; border: 1px solid #000; border-radius: 4px; }
   .picked label.check { white-space: nowrap; }
+  .palswatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; margin: 8px 0; max-height: 46vh; overflow: auto; }
+  .palswatch { display: flex; align-items: center; gap: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .palswatch .chip { width: 26px; height: 26px; border: 1px solid #0008; border-radius: 3px; }
+  .palswatch .seen { width: 12px; height: 26px; border: 1px solid #0008; border-radius: 3px; }
 
   @media (max-width: 760px) {
     html, body { height: auto; }
@@ -279,6 +283,7 @@
         <div class="buttons">
           <button id="addType">+ Type</button>
           <button id="samplePhoto" title="pick tile colors from a photo of your actual tiles">Sample from photo…</button>
+          <button id="fromImage" title="extract N colors from the image and make tiles of them">From image…</button>
           <button id="loadSet">Load…</button>
           <button id="saveSet">Save</button>
           <input type="file" id="setFile" accept=".json,application/json" hidden>
@@ -384,6 +389,18 @@
     <span class="spacer" style="flex:1"></span>
     <button id="photoClose">Done</button>
   </div>
+</dialog>
+
+<dialog id="paletteDlg">
+  <h2>Tiles from the image</h2>
+  <p class="note">The image's main colors, by clustering (the same image always gives the same colors). Use them as a tile set, or as a shopping list to match real tiles against.</p>
+  <div class="row"><label for="palN">Colors</label><input type="number" id="palN" min="2" max="40" step="1" value="12"></div>
+  <div class="row"><label for="palSize">Tile size</label><input type="number" id="palSize" min="0" step="any" value="20"><span class="unit u"></span></div>
+  <div class="row"><label for="palMode">Into the set</label><select id="palMode"><option value="replace">Replace the tile types</option><option value="add">Add to them</option></select></div>
+  <label class="check" title="choose each tile so that tile + grout, as the eye mixes them, looks like the image's color"><input type="checkbox" id="palGrout" checked> Allow for the grout</label>
+  <div id="palSwatches" class="palswatches"></div>
+  <p class="note" id="palNote"></p>
+  <div class="buttons"><button class="primary" id="palApply">Use these colors</button><button id="palClose">Cancel</button></div>
 </dialog>
 
 <dialog id="printDlg">

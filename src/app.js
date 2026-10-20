@@ -20,6 +20,8 @@ import { sectionSVG, pieceSVG, tilesBox, labelSize, downloadFile } from './core/
 import { planHTML, PAPERS, pageWindows, fmtLen, areaText, volumeText } from './core/printout.js';
 import { bomCSV } from './core/bom.js';
 import { generateSample } from './app/samples.js';
+import { extractPalette } from './core/palette.js';
+import { tileArea, cellArea } from './core/lattice.js';
 
 const $ = (id) => document.getElementById(id);
 const STORE = 'photo2mosaic.v1';
@@ -371,6 +373,59 @@ function bindPhoto() {
     renderPhotoTargets();
   });
   $('photoClose').addEventListener('click', () => $('photoDlg').close());
+}
+
+// ---------------------------------------------------------- palette from image
+/** The share of a cell the grout takes, for the set's shape at size s (mm). */
+const groutShare = (shape, s) => Math.max(0, 1 - tileArea(shape, s) / cellArea(shape, s, state.len.grout));
+
+function paletteFromImage() {
+  if (!state.rgba) return [];
+  const n = Math.max(2, Math.min(40, parseInt($('palN').value, 10) || 12));
+  const size = toMm(parseFloat($('palSize').value) || 20, state.units);
+  const toned = applyTone(state.rgba, num('gamma'), num('brightness'), num('saturation'));
+  const allow = $('palGrout').checked;
+  return extractPalette(toned, n, allow ? { grout: hexToLinear($('groutColor').value), groutFrac: groutShare(state.tileSet.shape, size) } : {});
+}
+
+function renderPalette() {
+  const pal = paletteFromImage();
+  $('palSwatches').innerHTML = pal.map((q) =>
+    `<div class="palswatch" title="tile ${q.hex}; with its grout it looks like ${q.seen}${q.clipped ? ` (out of reach: the nearest tile still misses by ΔE ${q.miss.toFixed(1)} with this grout)` : ''}">` +
+    `<span class="chip" style="background:${q.hex}"></span><span class="seen" style="background:${q.seen}"></span>` +
+    `<span>${(100 * q.share).toFixed(1)}%${q.clipped ? ' ⚠' : ''}</span></div>`).join('');
+  const clipped = pal.filter((q) => q.clipped).length;
+  $('palNote').textContent = `${pal.length} colors, largest share first: each tile, and beside it the image color it stands for.` +
+    (clipped ? ` ${clipped} marked ⚠ cannot be reached with this grout: even the nearest tile misses by more than 2 ΔE (a darker or lighter grout, or narrower joints, would help).` : '');
+  return pal;
+}
+
+function bindPalette() {
+  $('fromImage').addEventListener('click', () => {
+    if (!state.rgba) return;
+    const first = state.tileSet.types[0];
+    $('palSize').value = L(first ? first.size : 20, state.units === 'in' ? 4 : 2);
+    $('palGrout').checked = $('groutAware').checked;
+    renderPalette();
+    $('paletteDlg').showModal();
+  });
+  let timer = null;
+  for (const id of ['palN', 'palSize', 'palGrout']) {
+    $(id).addEventListener(id === 'palGrout' ? 'change' : 'input', () => { clearTimeout(timer); timer = setTimeout(renderPalette, 150); });
+  }
+  $('palApply').addEventListener('click', () => {
+    const pal = paletteFromImage();
+    if (!pal.length) return;
+    const size = toMm(parseFloat($('palSize').value) || 20, state.units);
+    const types = pal.map((q, i) => ({ name: `Image ${i + 1} (${Math.round(100 * q.share)}%)`, hex: q.hex, size, count: null, use: true }));
+    if ($('palMode').value === 'add') state.tileSet.types.push(...types);
+    else state.tileSet.types = types;
+    $('paletteDlg').close();
+    renderTypes();
+    changed();
+    setStatus(`${types.length} tile colors from the image`);
+  });
+  $('palClose').addEventListener('click', () => $('paletteDlg').close());
 }
 
 // ------------------------------------------------------------- method params
@@ -892,6 +947,7 @@ function init() {
   renderTypes();
   bindTileSet();
   bindPhoto();
+  bindPalette();
   buildMethodSelect();
   buildParamUI();
   bindViews();

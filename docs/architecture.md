@@ -136,6 +136,21 @@ an orbit twice) and constant spacing. Two constants were set by measurement:
   shading, and a clean vignette steered 93% of the backdrop's lines into its
   contours. Noise alone never did: smoothed, it has no direction.
 
+## A palette from the image
+
+core/palette.js clusters sampled pixels with HalftoneCuttable's seeded k-means++
+(copied, 20,000 samples, 25 iterations), in OKLab, and does NOT push centres
+outward as that app does for halftone primaries: a tile should look like the
+area it stands for. Allowing for the grout inverts the cell mix: the tile is
+c = (centre − f·grout) / (1 − f), f the grout's share of a cell at the chosen
+size, clipped to [0, 1]. Saturated and very dark colors often clip a little
+with no visible effect, so a color is flagged only when the clipped tile, mixed
+with the grout, still misses its cluster by more than 2 ΔE. On the sphere
+sample with the default grey grout, 6 of 12 colors are out of reach that way
+(pure white, deep shadow, saturated oranges); flagging any clip at all marked 10.
+Eight colors from the sphere laid it at mean ΔE 5.8 against 7.8 with the 18
+starter colors.
+
 ## Cut tiles
 
 - **A half is its half-cell inset by grout/2**, the same rule as a whole tile,
