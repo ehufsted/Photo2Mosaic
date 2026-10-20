@@ -152,10 +152,16 @@ an orbit twice) and constant spacing. Two constants were set by measurement:
   goes on (the field, strip included, is centred) and the margin stays within a
   quarter pitch of the edge gap; the corner would need a quarter tile and stays
   empty.
-- **Halves in course gaps** come after whole tiles, tried as a straight half
-  along or across the local direction or a diagonal half in four turns. The
-  gap test's quick bounds use each piece's own inscribed and circumscribed
-  radii (a half holds a smaller disc than a tile).
+- **Halves in course gaps** come after whole tiles, and stay aligned with the
+  courses: first IN LINE (each course walked again; a straight half, long side
+  across the course, wherever one fits on the course line), then FREE in what
+  is left, turned to the nearest course tile rather than the method's field
+  (which differs near convergences and with compact courses), straight before
+  diagonal (diagonals can be switched off). Most open stretches along a course
+  are where it converges on its neighbour, so the band narrows and few halves
+  fit in line there (Mona Lisa: 61 in line, 375 free). The gap test's quick
+  bounds use each piece's own inscribed and circumscribed radii (a half holds a
+  smaller disc than a tile).
 
 ## Grout is by construction (the lattice methods)
 

@@ -85,7 +85,9 @@ to cut each way.
   a pitch of the piece is left over, a strip of halves fills it, so the margin
   is never more than a quarter pitch beyond the edge gap.
 - *Fill gaps with half tiles* (Andamento, Flow lines): after whole tiles, halves
-  go wherever one fits in the gaps left between courses.
+  fill what is left, aligned with the courses: first in line with a course (a
+  short tile in the row), then in the gaps between, turned to the nearest
+  course. *Diagonal halves in gaps* allows triangles too, after straight halves.
 
 With stock counts, **Optimal** finds the assignment with the least total color error
 that never uses more of a type than you have (exactly: a min-cost flow), and places
