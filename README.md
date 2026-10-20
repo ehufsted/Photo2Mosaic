@@ -100,6 +100,19 @@ that never uses more of a type than you have (exactly: a min-cost flow), and pla
 as few tiles beyond your stock as possible. **Greedy** respects the counts too and
 dithers, but is order-dependent.
 
+## Views
+
+Mosaic, Numbers (each tile's type number, as on the templates), Source,
+Difference (ΔE per tile), Guides (the outlines and courses the course methods
+followed) and **Distance**: the mosaic at the size it would look from across
+the room (0.5-20 m), beside the image shrunk the same way. It assumes you sit
+0.6 m from a 96 dpi screen, so that one screen pixel is about what the eye
+resolves; the hint says from how far the tiles merge into color.
+
+**Projects**: *Save project* writes the image (its original file) and every
+setting to a `.p2m.json` file; *Open project* restores them and rebuilds the
+same plan.
+
 ## Outputs
 
 | Button | What |

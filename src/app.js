@@ -22,6 +22,7 @@ import { bomCSV } from './core/bom.js';
 import { generateSample } from './app/samples.js';
 import { extractPalette } from './core/palette.js';
 import { projectJSON, parseProject } from './core/project.js';
+import { shrinkLinear, meanDeltaE, apparentPx, mergeDistance, SCREEN_M } from './core/distance.js';
 import { DEFAULTS } from './core/units.js';
 import { tileArea, cellArea } from './core/lattice.js';
 
@@ -656,6 +657,8 @@ const HINTS = {
 function paint() {
   const plan = state.plan;
   if (!plan) return;
+  $('distControls').hidden = state.view !== 'distance';
+  if (state.view === 'distance') { paintDistance(plan); return; }
   const canvas = $('view');
   const { k } = sizeCanvas(plan);
   const ctx = canvas.getContext('2d');
@@ -663,6 +666,58 @@ function paint() {
   const msg = drawPlan(ctx, plan, state.view, k);
   if ($('showSections').checked && plan.sections.length > 1) drawSections(ctx, plan, k);
   $('hint').textContent = msg || HINTS[state.view] || '';
+}
+
+/**
+ * The Distance view (core/distance.js): the mosaic at the size it subtends from
+ * D meters, averaged into CSS pixels in linear light, beside the image shrunk
+ * the same way, with the mean ΔE between them as seen from there.
+ */
+function paintDistance(plan) {
+  const D = num('distM');
+  $('distVal').textContent = `${D} m`;
+  const { W, H } = plan.piece;
+  const tw = Math.max(8, Math.min(3000, Math.round(apparentPx(W, D))));
+  const th = Math.max(8, Math.round((tw * H) / W));
+  // render at about 4 samples per target pixel, then average them down
+  const k = Math.min(8, (4 * tw) / W, Math.sqrt(12e6 / (W * H)));
+  const hw = Math.max(1, Math.round(W * k)), hh = Math.max(1, Math.round(H * k));
+  const render = (view) => {
+    const c = document.createElement('canvas');
+    c.width = hw; c.height = hh;
+    const g = c.getContext('2d');
+    g.setTransform(k, 0, 0, k, 0, 0);
+    drawPlan(g, plan, view, k);
+    return shrinkLinear(g.getImageData(0, 0, hw, hh).data, hw, hh, tw, th);
+  };
+  const mosaic = render('mosaic');
+  const compare = $('distCompare').checked;
+  const image = render('source');
+  const gap = compare ? 16 : 0;
+  const canvas = $('view');
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round((compare ? 2 * tw + gap : tw) * dpr);
+  canvas.height = Math.round(th * dpr);
+  canvas.style.width = `${compare ? 2 * tw + gap : tw}px`;
+  canvas.style.height = `${th}px`;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#1d1f26';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingEnabled = true;
+  const put = (px, x) => {
+    const c = document.createElement('canvas');
+    c.width = tw; c.height = th;
+    c.getContext('2d').putImageData(new ImageData(px, tw, th), 0, 0);
+    ctx.drawImage(c, 0, 0, tw, th, x * dpr, 0, tw * dpr, th * dpr);
+  };
+  put(mosaic, 0);
+  if (compare) put(image, tw + gap);
+  let smallest = Infinity;
+  for (const t of plan.tiles) smallest = Math.min(smallest, t.size);
+  const merge = mergeDistance(smallest + plan.grout.width);
+  $('hint').textContent = `as seen from ${D} m, if you sit ${SCREEN_M} m from a 96 dpi screen${compare ? ' (the image on the right)' : ''}: ` +
+    `ΔE ${meanDeltaE(mosaic, image).toFixed(1)} pixel for pixel; ` +
+    (D < merge ? `the tiles still show as tiles (they merge into color from about ${Math.round(merge)} m)` : 'the tiles have merged into color');
 }
 
 // --------------------------------------------------------------- hover
@@ -699,7 +754,7 @@ function bindHover() {
   const canvas = $('view');
   canvas.addEventListener('mousemove', (e) => {
     const plan = state.plan;
-    if (!plan) return;
+    if (!plan || state.view === 'distance') return;   // that view is not drawn to the piece's scale
     const r = canvas.getBoundingClientRect();
     const x = ((e.clientX - r.left) / r.width) * plan.piece.W, y = ((e.clientY - r.top) / r.height) * plan.piece.H;
     const n = tileAt(x, y);
@@ -1015,6 +1070,9 @@ function bindViews() {
     });
   }
   $('showSections').addEventListener('change', paint);
+  let distTimer = null;
+  $('distM').addEventListener('input', () => { $('distVal').textContent = `${num('distM')} m`; clearTimeout(distTimer); distTimer = setTimeout(paint, 80); });
+  $('distCompare').addEventListener('change', paint);
   $('zoom').addEventListener('change', paint);
   let resizeTimer = null;
   window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(paint, 120); });

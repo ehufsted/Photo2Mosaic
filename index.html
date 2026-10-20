@@ -118,6 +118,10 @@
   }
   .viewbar .spacer { flex: 1 1 auto; }
   .viewbar select { width: auto; }
+  .distctl { display: flex; gap: 10px; align-items: center; color: var(--dim); }
+  .distctl[hidden] { display: none; }
+  .distctl label { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .distctl input[type=range] { width: 110px; }
   .stage {
     flex: 1 1 auto; min-height: 0; overflow: auto; padding: 14px; display: grid;
     background: repeating-conic-gradient(#191b21 0% 25%, #1d1f26 0% 50%) 50% / 16px 16px;
@@ -352,7 +356,12 @@
         <button data-view="source" aria-pressed="false">Source</button>
         <button data-view="diff" aria-pressed="false">Difference</button>
         <button data-view="guides" aria-pressed="false">Guides</button>
+        <button data-view="distance" aria-pressed="false" title="the mosaic as it looks from across the room">Distance</button>
       </div>
+      <span class="distctl" id="distControls" hidden>
+        <label>From <input type="range" id="distM" min="0.5" max="20" step="0.5" value="3"> <span id="distVal">3 m</span></label>
+        <label class="check"><input type="checkbox" id="distCompare" checked> beside the image</label>
+      </span>
       <label class="check"><input type="checkbox" id="showSections"> Sections</label>
       <label class="check">Zoom <select id="zoom">
         <option value="1">Fit</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option>
