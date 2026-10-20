@@ -238,8 +238,10 @@ export function tilesFromCourses(o) {
   // 3: pools with whole tiles; then (squares, if asked) halves: first in line with
   // the courses, then free in what is left
   let pooled = 0, halves = 0, inline = 0;
-  if (o.fillPools !== false && accepted.length) pooled = fillPools(false);
-  if (o.halves && shape === 'square' && accepted.length) {
+  // (gap filling needs only a direction, so it runs even when no course had room:
+  // Andamento on stripes a few mm apart traces no course at all, and laid nothing)
+  if (o.fillPools !== false) pooled = fillPools(false);
+  if (o.halves && shape === 'square') {
     inline = inlineHalves();
     halves = fillPools(true);
   }

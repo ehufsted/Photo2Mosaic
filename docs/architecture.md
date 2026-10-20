@@ -50,6 +50,15 @@ actually laid, since courses do not fix them the way a lattice does.
   bring their inner corners together (0.6 mm apart on a 44 mm ring of 10 mm
   squares), so they collided with their own neighbours, and coverage on a disc
   was 68% of a lattice's against 83% walked.
+- **Spacing along a course was tried and left as the walk.** Two alternatives,
+  measured as tiles placed (Mona Lisa / Starry Night at 600 mm, 10 mm tiles,
+  Andamento and Flow lines): justifying each free stretch with uniform spacing
+  lost 4-21% (a stretch's spacing must suit its tightest curve, so one bend
+  spreads the whole stretch, where the walk creeps only where it must);
+  walking at tile + least gap instead of tile + grout changed counts by -11 to
+  +12 (within 1%). The walk's joints along courses already average 1.8-2.0 mm at
+  a 2 mm grout: courses are nearly full, and what is lost is where courses
+  converge, not along them.
 - **Priority decides convergences.** Courses are walked in priority order (for
   Andamento the innermost first; for Flow lines the order the lines were traced,
   strongest edges first), so an outline is hugged and the course that meets it

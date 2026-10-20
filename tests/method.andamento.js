@@ -90,6 +90,12 @@ export function run() {
   check('straight rows: tiles beyond the outline courses are unturned', farTiles.length > 20 && farTiles.every((t) => diff90(squareAngle(t), 0) < 1e-6), `${farTiles.length} tiles in rows`);
   check('straight rows: no gap below the least gap', tileGaps(Lr.tiles, 3 * P).min >= 1.5 - 1e-7);
 
+  // dense edges (stripes 4 mm apart): no room for a course, yet the piece is still tiled
+  const stripes = makeRGBA(400, 300, (x, y) => { const v = 127 + 120 * Math.sin((y / 2 + 12 * Math.sin(x / 40)) / 4); return [v, v, v]; });
+  const Lw = andamento.layout(ctx(stripes, 'square'));
+  check('edges too dense for a course: gap filling still tiles the piece (at least half a lattice)', Lw.tiles.length >= 0.5 * lat && tileGaps(Lw.tiles, 3 * P).min >= 1.5 - 1e-7,
+    `${Lw.tiles.length} tiles against ${lat}; ${Lw.notes.join('; ')}`);
+
   let threw = '';
   try { andamento.layout(ctx(disc, 'hexagon')); } catch (e) { threw = e.message; }
   check('hexagons are refused with a reason', /squares and circles/.test(threw), threw);
