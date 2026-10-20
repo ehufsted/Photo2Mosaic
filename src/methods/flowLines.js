@@ -29,7 +29,7 @@ import { tilesFromCourses } from '../core/courses.js';
 import { distanceLevels } from '../core/levels.js';
 import { lenText } from '../core/units.js';
 import { DITHER } from './lattice.js';
-import { LEAST_GAP, FILL, HALVES } from './andamento.js';
+import { LEAST_GAP, FILL, HALVES, DIAG_HALVES } from './andamento.js';
 
 export const D_TEST = 0.95;
 
@@ -53,7 +53,7 @@ export default {
       key: 'guideSpacing', label: 'Main lines every', type: 'range', min: 2, max: 20, step: 1, def: 6, unit: 'pitches',
       hint: 'how far apart the main flow lines are; courses between them are laid parallel to the nearest', when: (p) => p.courses === 'compact',
     },
-    LEAST_GAP, FILL, HALVES, { ...DITHER, def: 0.3 },
+    LEAST_GAP, FILL, HALVES, DIAG_HALVES, { ...DITHER, def: 0.3 },
   ],
   layout(ctx) {
     const { s, params, W, H, shape, sizes, sampler } = ctx;
@@ -87,7 +87,7 @@ export default {
     };
     const lay = tilesFromCourses({
       courses, shape, size, grout: g, W, H, edge: s.edge, sectionMm: s.sectionMm,
-      minGap: (params.leastGap ?? 0.75) * g, fillPools: params.fill !== false, halves: !!params.halves, dirAt,
+      minGap: (params.leastGap ?? 0.75) * g, fillPools: params.fill !== false, halves: !!params.halves, diagHalves: params.diagHalves !== false, dirAt,
     });
     if (guide) { lay.debug.guide = guide; lay.debug.guidePx = 1 / k; }
     lay.notes = notes.concat(guideNote, [`${lines.length} flow lines (${premature} ends stopped at a neighbour)`], lay.notes);

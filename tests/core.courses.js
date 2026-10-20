@@ -98,6 +98,31 @@ export function run() {
   check('the halves are the cut shapes: (s − g)/2 × s rectangles and right triangles with legs s − 0.71·g', hs.every((t) =>
     t.cut === 'straight' ? Math.abs(area(t.pts) - (s * (s - g)) / 2) < 1e-6 : Math.abs(area(t.pts) - (legs * legs) / 2) < 1e-6));
   check('every whole tile from before is still there (halves only fill what is left)', ringsWhole.tiles.every((t, i) => ringsHalf.tiles[i].cx === t.cx && ringsHalf.tiles[i].cy === t.cy));
+  // in line with the courses: halves on a ring sit on it, turned with it
+  const inl = ringsHalf.tiles.filter((t) => t.cut && t.row >= 0);
+  let offR = 0, offA = 0;
+  for (const t of inl) {
+    const r = (t.row + 0.5) * P;
+    offR = Math.max(offR, Math.abs(Math.hypot(t.cx - W / 2, t.cy - H / 2) - r));
+    const tangent = ((Math.atan2(t.cy - H / 2, t.cx - W / 2) * 180) / Math.PI + 90 + 360) % 90;
+    offA = Math.max(offA, diff90(squareAngle(t), tangent));
+  }
+  check('in-line halves sit on their ring (centre within 1.5 mm of it) and turn with it (within 5°)', inl.length > 0 && offR < 1.5 && offA < 5,
+    `${inl.length} in line of ${hs.length} halves; worst ${num(offR, 2)} mm off the ring, ${num(offA, 1)}° off its tangent`);
+  // free halves: turned to the nearest course tile
+  const course = ringsHalf.tiles.filter((t) => t.row >= 0);   // any piece on a course, in-line halves included
+  let freeOff = 0;
+  const free = ringsHalf.tiles.filter((t) => t.cut && t.row < 0);
+  for (const t of free) {
+    let best = null, bd = Infinity;
+    for (const u of course) { const d = Math.hypot(u.cx - t.cx, u.cy - t.cy); if (d < bd) { bd = d; best = u; } }
+    if (best && bd < 3 * P) freeOff = Math.max(freeOff, diff90(squareAngle(t), squareAngle(best)));
+  }
+  check('free halves are turned to the nearest course tile (within 0.5°, mod 90)', freeOff < 0.5, `${free.length} free halves, worst ${num(freeOff, 2)}°`);
+  const noDiag = tilesFromCourses({ ...base, shape: 'square', courses: rings(0, 5), fillPools: true, minGap: 1.5, halves: true, diagHalves: false });
+  check('diagonal halves switched off: none placed, and straight ones still fill', noDiag.tiles.every((t) => t.cut !== 'diag') && noDiag.tiles.some((t) => t.cut === 'straight'),
+    `${noDiag.tiles.filter((t) => t.cut).length} straight halves`);
+  check('halves: no gap below the least gap, with diagonals off too', tileGaps(noDiag.tiles, 3 * P).min >= 1.5 - 1e-7);
   const ringsC = tilesFromCourses({ ...base, shape: 'circle', courses: rings(0, 5), halves: true });
   check('circles do not take halves', ringsC.tiles.every((t) => !t.cut));
 

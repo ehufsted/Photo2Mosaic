@@ -43,7 +43,12 @@
 //    2·circumradius + g are clear.
 //
 // 3. POOLS. Where the space left can hold another tile, one is added, turned to
-//    the method's direction there (`dirAt`). Candidates come from a distance
+//    the method's direction there (`dirAt`). Then, if asked, halves: first IN
+//    LINE, walking each course again for stretches a straight half fits (long
+//    side across the course, a short tile in the row), then FREE in what is
+//    left, turned to the nearest course tile rather than the field (which can
+//    differ near a convergence, and with compact courses), straight halves
+//    before diagonal ones. Candidates come from a distance
 //    transform of the free space on a raster (pixels within a grout of a tile, or
 //    outside the edge gap, are taken), most room first, and each is placed only
 //    if it passes the same exact test.
@@ -137,7 +142,9 @@ function arc(pts, closed) {
  * @param {number} [o.sectionMm]
  * @param {number} [o.minGap=grout]  the least gap allowed between tiles, mm
  * @param {boolean} [o.fillPools=true]
- * @param {boolean} [o.halves=false]  then fill what is left with cut halves (squares)
+ * @param {boolean} [o.halves=false]  then fill what is left with cut halves (squares):
+ *   in line with the courses first, then free, turned to the nearest course
+ * @param {boolean} [o.diagHalves=true]  free halves may be diagonal (tried last)
  * @param {(x:number, y:number) => number} [o.dirAt]  a pool tile's angle, radians
  * @returns the layout methods/index.js describes, plus `counts` and `debug`
  */
@@ -194,6 +201,7 @@ export function tilesFromCourses(o) {
   });
   const order = pieces.map((c, i) => i).sort((a, b) => pieces[a].priority - pieces[b].priority || a - b);
   let onCourse = 0, nudged = 0, skipped = 0;   // skipped: pitches crept past, in all
+  const walked = [];                            // each course's arc, for the in-line halves
   for (const pi of order) {
     const c = pieces[pi], ci = c.ci;
     if (!c.pts || c.pts.length < 4) continue;
@@ -208,6 +216,7 @@ export function tilesFromCourses(o) {
       const [ax, ay] = A.at(pos - P / 2), [bx, by] = A.at(pos + P / 2);
       return makeTile(shape, x, y, s, Math.atan2(by - ay, bx - ax));
     };
+    walked.push({ A, ci, end });
     // walk: a pitch on from the last tile, creeping forward until clear
     let pos = start, crept = 0;
     while (pos <= end) {
@@ -226,10 +235,52 @@ export function tilesFromCourses(o) {
     skipped += crept;
   }
 
-  // 3: pools, with whole tiles, then (squares, if asked) with halves
-  let pooled = 0, halves = 0;
+  // 3: pools with whole tiles; then (squares, if asked) halves: first in line with
+  // the courses, then free in what is left
+  let pooled = 0, halves = 0, inline = 0;
   if (o.fillPools !== false && accepted.length) pooled = fillPools(false);
-  if (o.halves && shape === 'square' && accepted.length) halves = fillPools(true);
+  if (o.halves && shape === 'square' && accepted.length) {
+    inline = inlineHalves();
+    halves = fillPools(true);
+  }
+
+  /**
+   * IN-LINE HALVES: walk each course again, in priority order, and wherever a
+   * straight half fits on the course line (long side across the course, so it
+   * fills the row's band like a whole tile, only shorter along it), put one
+   * there: a short tile in the row, where a tiler would cut the last tile of a
+   * row to fit, rather than a piece floating in a pool.
+   */
+  function inlineHalves() {
+    let n = 0;
+    const along = (s - g) / 2 + gMin;            // a placed half and its joint, along the course
+    for (const { A, ci, end } of walked) {
+      let pos = 0;
+      while (pos <= end) {
+        const [x, y] = A.at(pos);
+        const [ax, ay] = A.at(pos - P / 2), [bx, by] = A.at(pos + P / 2);
+        const t = makeHalf('straight', x, y, s, g, Math.atan2(by - ay, bx - ax) + Math.PI / 2);
+        if (clear(t)) { add(t, ci); n++; pos += along; } else pos += CREEP * P;
+      }
+    }
+    return n;
+  }
+
+  /** The angle of the nearest tile laid on a course (within 3 pitches), or null. */
+  function courseAngleNear(x, y) {
+    const i0 = Math.floor(x / P), j0 = Math.floor(y / P);
+    let best = null, bd = 3 * P;
+    for (let i = i0 - 3; i <= i0 + 3; i++) {
+      for (let j = j0 - 3; j <= j0 + 3; j++) {
+        for (const n of grid.get(key(i, j)) || []) {
+          if (courseOf[n] < 0) continue;
+          const u = accepted[n], d = Math.hypot(u.cx - x, u.cy - y);
+          if (d < bd && u.kind === 'poly') { bd = d; best = Math.atan2(u.pts[3] - u.pts[1], u.pts[2] - u.pts[0]); }
+        }
+      }
+    }
+    return best;
+  }
 
   /** Fill the free space: whole tiles, or (halves) cut halves where no whole fits. */
   function fillPools(withHalves) {
@@ -269,10 +320,13 @@ export function tilesFromCourses(o) {
     let added = 0;
     for (const [, i] of cands) {
       const cx = ((i % w) + 0.5) / k, cy = (Math.floor(i / w) + 0.5) / k;
-      const a = o.dirAt ? o.dirAt(cx, cy) : 0;
+      // free halves take the angle of the nearest course tile, so they line up
+      // with the row beside them; straight halves first, diagonals last (if allowed)
+      const near = withHalves ? courseAngleNear(cx, cy) : null;
+      const a = near ?? (o.dirAt ? o.dirAt(cx, cy) : 0);
       const tries = withHalves
         ? [makeHalf('straight', cx, cy, s, g, a), makeHalf('straight', cx, cy, s, g, a + Math.PI / 2),
-          ...[0, 1, 2, 3].map((q) => makeHalf('diag', cx, cy, s, g, a + (q * Math.PI) / 2))]
+          ...(o.diagHalves === false ? [] : [0, 1, 2, 3].map((q) => makeHalf('diag', cx, cy, s, g, a + (q * Math.PI) / 2)))]
         : [makeTile(shape, cx, cy, s, a)];
       for (const t of tries) if (clear(t)) { add(t, -1); added++; break; }
     }
@@ -301,9 +355,9 @@ export function tilesFromCourses(o) {
   return {
     tiles, nbrs, order: [...tiles.keys()], sections,
     margins: { x: isFinite(mx) ? mx : 0, y: isFinite(my) ? my : 0 },
-    counts: { onCourse, nudged, dropped: Math.round(skipped), pooled, halves },
+    counts: { onCourse, nudged, dropped: Math.round(skipped), pooled, halves: inline + halves, inline, freeHalves: halves },
     notes: [`${onCourse} tiles on courses (${nudged} moved along), about ${Math.round(skipped)} tile-lengths left open where courses converge or curve, ${pooled} added in gaps` +
-      (halves ? `, ${halves} half tiles in the gaps left` : '')],
+      (inline + halves ? `, ${inline + halves} half tiles (${inline} in line with courses, ${halves} in the gaps left)` : '')],
     debug: { courses: o.courses.map((c) => ({ pts: c.pts, closed: !!c.closed })) },
   };
 }
