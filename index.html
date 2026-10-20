@@ -24,6 +24,8 @@
   }
   header h1 { font-size: 14px; margin: 0; font-weight: 600; letter-spacing: .01em; }
   header .sub { color: var(--dim); font-size: 12px; }
+  header .hspacer { flex: 1 1 auto; }
+  header { align-items: center; }
   main { flex: 1 1 auto; display: flex; min-height: 0; }
 
   aside {
@@ -175,6 +177,10 @@
 <header>
   <h1>Photo2Mosaic</h1>
   <span class="sub">image + your tiles &rarr; a mosaic plan: colors, counts, sections and 1:1 templates</span>
+  <span class="hspacer"></span>
+  <button class="mini" id="openProject" title="open a saved project (.p2m.json): the image and every setting">Open project…</button>
+  <button class="mini" id="saveProject" title="save the image and every setting, to reopen later and get the same plan">Save project</button>
+  <input type="file" id="projectFile" accept=".json,.p2m.json,application/json" hidden>
 </header>
 
 <main>

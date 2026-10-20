@@ -21,6 +21,8 @@ import { planHTML, PAPERS, pageWindows, fmtLen, areaText, volumeText } from './c
 import { bomCSV } from './core/bom.js';
 import { generateSample } from './app/samples.js';
 import { extractPalette } from './core/palette.js';
+import { projectJSON, parseProject } from './core/project.js';
+import { DEFAULTS } from './core/units.js';
 import { tileArea, cellArea } from './core/lattice.js';
 
 const $ = (id) => document.getElementById(id);
@@ -31,6 +33,7 @@ const LEN_IDS = ['widthMm', 'heightMm', 'grout', 'edge', 'sectionMm', 'thickness
 const state = {
   rgba: null,           // {width, height, data} as loaded
   imageName: 'mosaic',
+  imageSrc: null,       // where the image came from, for projects: {kind:'sample', name} | {kind:'file', name, dataURL}
   toned: null,          // canvas of the toned image, for the Source view
   units: 'mm',
   len: { widthMm: 600, heightMm: 0, grout: 3, edge: 3, sectionMm: 300, thickness: 4 },
@@ -855,9 +858,10 @@ function loadImage(url, maxDim = 4000) {
   });
 }
 
-function setImage(rgba, name) {
+function setImage(rgba, name, src) {
   state.rgba = rgba;
   state.imageName = name;
+  state.imageSrc = src;
   updateToned();
   run();
 }
@@ -874,9 +878,9 @@ function updateToned() {
 
 async function loadSample(kind) {
   if (kind === 'rhino') {
-    try { setImage(await loadImage('assets/rhino.jpg'), 'rhino'); return; } catch { kind = 'sphere'; }
+    try { setImage(await loadImage('assets/rhino.jpg'), 'rhino', { kind: 'sample', name: 'rhino' }); return; } catch { kind = 'sphere'; }
   }
-  setImage(generateSample(kind).color, kind);
+  setImage(generateSample(kind).color, kind, { kind: 'sample', name: kind });
 }
 
 function bindImage() {
@@ -902,10 +906,86 @@ async function loadFile(f, maxDim) {
 
 async function openFile(f) {
   try {
-    setImage(await loadFile(f), f.name.replace(/\.[^.]+$/, '') || 'mosaic');
+    // the original bytes, kept for projects: a re-encode could shift tiles
+    const dataURL = await new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(r.result);
+      r.onerror = () => rej(new Error('could not read that file'));
+      r.readAsDataURL(f);
+    });
+    setImage(await loadImage(dataURL), f.name.replace(/\.[^.]+$/, '') || 'mosaic', { kind: 'file', name: f.name, dataURL });
   } catch (err) {
     setStatus(err.message, 'bad');
   }
+}
+
+// ----------------------------------------------------------------- projects
+const projectDefaults = () => ({
+  units: 'mm',
+  len: { widthMm: DEFAULTS.widthMm, heightMm: DEFAULTS.heightMm, grout: DEFAULTS.grout, edge: DEFAULTS.edge, sectionMm: DEFAULTS.sectionMm, thickness: DEFAULTS.thickness },
+  tone: { gamma: 1, brightness: 1, saturation: 1 },
+  grout: { color: DEFAULTS.groutColor, aware: true }, stock: 'optimal', overage: DEFAULTS.overage,
+});
+
+function collectProject() {
+  return {
+    image: state.imageSrc,
+    units: state.units,
+    len: { ...state.len },
+    tone: { gamma: num('gamma'), brightness: num('brightness'), saturation: num('saturation') },
+    grout: { color: $('groutColor').value, aware: $('groutAware').checked },
+    stock: $('stock').value,
+    overage: num('overage') || 0,
+    tileSet: state.tileSet,
+    methodId: state.methodId,
+    params: state.params,
+  };
+}
+
+async function applyProject(p, problems) {
+  state.units = p.units;
+  state.len = { ...p.len };
+  showLengths();
+  for (const k of ['gamma', 'brightness', 'saturation']) {
+    $(k).value = p.tone[k];
+    $(`${k}Val`).textContent = Number(p.tone[k]).toFixed(2);
+  }
+  $('groutColor').value = p.grout.color;
+  $('groutHex').textContent = p.grout.color;
+  $('groutAware').checked = p.grout.aware;
+  $('stock').value = p.stock;
+  $('overage').value = p.overage;
+  if (p.tileSet) state.tileSet = p.tileSet;
+  renderTypes();
+  for (const m of METHODS) state.params[m.id] = { ...defaultsFor(m), ...(p.params[m.id] || {}) };
+  state.methodId = p.methodId;
+  $('method').value = p.methodId;
+  buildParamUI();
+  save();
+  const note = problems.length ? ` (with problems: ${problems.join('; ')})` : '';
+  if (!p.image) { updateToned(); run(); setStatus(`project opened without an image${note}`, 'warn'); return; }
+  if (p.image.kind === 'sample') await loadSample(p.image.name);
+  else setImage(await loadImage(p.image.dataURL), p.image.name.replace(/\.[^.]+$/, '') || 'mosaic', p.image);
+  if (note) setStatus(`project opened${note}`, 'warn');
+}
+
+function bindProjects() {
+  $('saveProject').addEventListener('click', () => {
+    if (!state.imageSrc) return;
+    downloadFile(projectJSON(collectProject()), `${state.imageName}.p2m.json`, 'application/json');
+  });
+  $('openProject').addEventListener('click', () => $('projectFile').click());
+  $('projectFile').addEventListener('change', async () => {
+    const f = $('projectFile').files[0];
+    $('projectFile').value = '';
+    if (!f) return;
+    try {
+      const { project, problems } = parseProject(await f.text(), { methods: METHODS.map((m) => m.id), defaults: projectDefaults() });
+      await applyProject(project, problems);
+    } catch (err) {
+      setStatus(`could not open the project: ${err.message}`, 'bad');
+    }
+  });
 }
 
 // ------------------------------------------------------------------- misc
@@ -948,6 +1028,7 @@ function init() {
   bindTileSet();
   bindPhoto();
   bindPalette();
+  bindProjects();
   buildMethodSelect();
   buildParamUI();
   bindViews();
