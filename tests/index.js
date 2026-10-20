@@ -17,6 +17,8 @@ import * as tiles from './core.tiles.js';
 import * as palette from './core.palette.js';
 import * as project from './core.project.js';
 import * as distance from './core.distance.js';
+import * as regions from './core.regions.js';
+import * as composite from './regions.composite.js';
 import * as mixed from './method.mixed.js';
 import * as cutsT from './core.cuts.js';
 import * as andamentoT from './method.andamento.js';
@@ -43,6 +45,8 @@ export const SECTIONS = [
   ['core.palette', palette],
   ['core.project', project],
   ['core.distance', distance],
+  ['core.regions', regions],
+  ['regions.composite', composite],
   ['method.mixed', mixed],
   ['core.cuts', cutsT],
   ['method.andamento', andamentoT],

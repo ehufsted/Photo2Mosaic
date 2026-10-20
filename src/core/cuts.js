@@ -30,7 +30,8 @@ export const CUTS = ['diag', 'straight'];
 /**
  * @param {object} lay   a lattice layout (methods/index.js): its square tiles may be split
  * @param {object} ctx   the method's ctx: {s, sampler}
- * @param {{cost:number}} o  ΔE a cut must earn
+ * @param {{cost:number, weightAt?:(x, y) => number}} o  ΔE a cut must earn, divided
+ *   by the priority weight where the tile is
  * @returns the layout with split tiles replaced by their halves, and `cutCount`
  */
 export function splitTiles(lay, ctx, o) {
@@ -87,7 +88,9 @@ export function splitTiles(lay, ctx, o) {
       const rms = Math.sqrt(parts.reduce((u, p) => u + (p.err * p.cA) / tot, 0));
       if (rms < bestRms - 1e-9) { bestRms = rms; best = { cut, parts }; }
     }
-    if (!best || Math.sqrt(whole.err) - bestRms <= o.cost) { out.push(t); continue; }
+    // a cut is cheaper where the subject's priority is higher
+    const cost = o.cost / (o.weightAt ? o.weightAt(t.cx, t.cy) : 1);
+    if (!best || Math.sqrt(whole.err) - bestRms <= cost) { out.push(t); continue; }
     const parent = cutCount++;
     for (const p of best.parts) {
       const [cx, cy] = centroid(p.pts);

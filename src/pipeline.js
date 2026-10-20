@@ -25,6 +25,8 @@ import { area } from './core/geom.js';
 import { bom } from './core/bom.js';
 import { byId } from './methods/index.js';
 import { tileGap } from './core/courses.js';
+import { inMask } from './core/regions.js';
+import { compositeLayout } from './composite.js';
 
 /**
  * @param {{width,height,data}} rgba
@@ -52,15 +54,24 @@ export function runPipeline(rgba, settings, methodId, params, opts = {}) {
   const minPitch = s.shape === 'triangle' ? (sizes[0] + Math.sqrt(3) * s.grout) / 2 : sizes[0] + s.grout;
   const sampler = makeSampler(toned, geo, minPitch);
 
+  // the subject region (core/regions.js): its weight, and perhaps its own method
+  const reg = s.regions && s.regions.on && s.regions.mask ? s.regions : null;
+  const inSubj = reg ? (x, y) => inMask(reg.mask, geo.imageRect, x, y) : null;
+  const priority = reg ? Math.max(1, reg.priority ?? 2) : 1;
+  const weightAt = inSubj ? (x, y) => (inSubj(x, y) ? priority : 1) : null;
+
   progress('laying tiles');
-  const lay = method.layout({ s, params, W: geo.W, H: geo.H, shape: s.shape, sizes, sampler });
+  const ctx = { s, params, W: geo.W, H: geo.H, shape: s.shape, sizes, sampler, weightAt };
+  const subj = reg && reg.subjectMethod && reg.subjectMethod !== method.id ? byId(reg.subjectMethod) : null;
+  const lay = subj ? compositeLayout(ctx, method, subj, { ...(reg.subjectParams || {}) }, inSubj) : method.layout(ctx);
   const N = lay.tiles.length;
 
   progress('matching colors');
   const cells = lay.tiles.map((t) => {
     const cellA = area(t.cell);
     const tileA = t.kind === 'circle' ? Math.PI * t.r * t.r : area(t.pts);
-    return { target: sampler.mean(t.cell), groutFrac: Math.max(0, 1 - tileA / cellA), sizeIdx: t.sizeIdx, area: cellA, tileA, units: t.cut ? 0.5 : 1 };
+    return { target: sampler.mean(t.cell), groutFrac: Math.max(0, 1 - tileA / cellA), sizeIdx: t.sizeIdx, area: cellA, tileA, units: t.cut ? 0.5 : 1,
+      weight: weightAt ? weightAt(t.cx, t.cy) : 1 };
   });
   // the types the assignment may use: in use, and of a size the layout laid
   const live = [];
@@ -132,6 +143,7 @@ export function runPipeline(rgba, settings, methodId, params, opts = {}) {
       coverage: tileArea / (geo.W * geo.H),
       assignMode: res.mode,
       margins: lay.margins || lay.lattice.margins,
+      subjectTiles: inSubj ? tiles.filter((t) => inSubj(t.cx, t.cy)).length : 0,
     },
   };
   if (lay.debug) {

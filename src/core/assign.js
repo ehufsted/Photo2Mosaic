@@ -6,6 +6,12 @@
 // light (color.mixLinear); without it, the tile alone. A type can only go in a
 // cell of its own size.
 //
+// PRIORITY (a cell's `weight`, default 1: the subject region's weight there).
+// Only choices that trade one cell against another are weighted: the optimal
+// assignment's cost is weight × ΔE², so scarce stock goes where it matters, and
+// the greedy one visits the heaviest cells first. Unlimited matching is per
+// cell and so unchanged, and the ΔE reported is never weighted.
+//
 // THREE WAYS TO CHOOSE, all deterministic:
 //
 //   nearest   unlimited stock: each cell takes its cheapest type. With Dither
@@ -102,7 +108,7 @@ export function assign(cells, types, opts) {
   const mode = !limited ? 'nearest' : opts.mode === 'greedy' ? 'greedy' : 'optimal';
 
   const look = (i, t) => mixes[gfIdx[i]][t];
-  if (mode === 'optimal') optimal(N, T, types, allowed, cost, type, over);
+  if (mode === 'optimal') optimal(N, T, types, allowed, cost, type, over, cells);
   else diffuse(cells, types, allowed, cost, look, type, over, targetLab, opts, mode === 'greedy');
 
   const dE = new Float32Array(N), lab = new Float32Array(3 * N);
@@ -123,7 +129,12 @@ export function assign(cells, types, opts) {
 
 function diffuse(cells, types, allowed, cost, look, type, over, targetLab, opts, stocked) {
   const N = cells.length;
-  const order = opts.order || [...Array(N).keys()];
+  let order = opts.order || [...Array(N).keys()];
+  // with stock, the heaviest cells first (stable: the given order within a weight)
+  if (stocked && cells.some((c) => (c.weight ?? 1) !== 1)) {
+    const rank = new Map(order.map((i, k) => [i, k]));
+    order = [...order].sort((a, b) => (cells[b].weight ?? 1) - (cells[a].weight ?? 1) || rank.get(a) - rank.get(b));
+  }
   const strength = Math.max(0, Math.min(1, opts.dither || 0));
   const nbrs = opts.nbrs || [];
   const err = new Float32Array(3 * N);
@@ -204,14 +215,14 @@ class Heap {
   }
 }
 
-function optimal(N, T, types, allowed, cost, type, over) {
+function optimal(N, T, types, allowed, cost, type, over, cells) {
   // nodes 0..T-1 are the types, T..2T-1 their overflow twins
   const M = 2 * T;
   const cap = new Float64Array(M);
   for (let t = 0; t < T; t++) { cap[t] = types[t].count; cap[T + t] = Infinity; }
   const load = new Float64Array(M);
   const real = (t) => (t < T ? t : t - T);
-  const costN = (i, t) => cost(i, real(t)) + (t >= T ? BIG : 0);
+  const costN = (i, t) => (cells[i].weight ?? 1) * cost(i, real(t)) + (t >= T ? BIG : 0);
   const nodesFor = (i) => { const a = allowed(i); return a.concat(a.map((t) => t + T)); };
   const heaps = new Map();       // a * M + b -> Heap of cells in a, keyed by the cost of moving to b
   const ver = new Int32Array(N);

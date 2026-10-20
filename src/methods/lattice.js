@@ -37,7 +37,7 @@ export const CUT_COST = {
 /** Split square tiles where it pays (core/cuts.js), when the method's params ask. */
 export function withCuts(lay, ctx) {
   if (!ctx.params.cuts || ctx.shape !== 'square') return lay;
-  const out = splitTiles(lay, ctx, { cost: ctx.params.cutCost ?? 1 });
+  const out = splitTiles(lay, ctx, { cost: ctx.params.cutCost ?? 1, weightAt: ctx.weightAt });
   out.notes = lay.notes.concat([`${out.cutCount} tiles cut in half`]);
   return out;
 }
