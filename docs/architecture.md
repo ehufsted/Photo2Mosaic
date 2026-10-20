@@ -16,6 +16,8 @@ core/      units, color, geom (convex polygons), lattice, sample (image means),
 methods/   one module per layout (lattice, mixed, andamento, flowLines);
            imports core/ only
 pipeline.js  the whole chain; imports methods/ and core/
+composite.js two methods in one piece (the subject region's and the
+           background's); beside pipeline.js because it uses methods/
 worker.js  wraps pipeline.js
 app.js     UI; the only DOM user (plus svg.downloadFile)
 ```
@@ -150,6 +152,27 @@ sample with the default grey grout, 6 of 12 colors are out of reach that way
 (pure white, deep shadow, saturated oranges); flagging any clip at all marked 10.
 Eight colors from the sphere laid it at mean ΔE 5.8 against 7.8 with the 18
 starter colors.
+
+## The subject region
+
+- **The mask is in image pixels** (core/regions.js, the longest side up to 1024),
+  not in piece mm: resizing or recropping the piece keeps it on the subject.
+  Membership goes through the plan's imageRect, the same transform the sampler
+  uses; outside the image is never subject.
+- **Priority is a cell weight**, not a separate pass: the optimal assignment's
+  cost is weight × ΔE², the greedy one visits heavier cells first when stock is
+  limited, and the cut cost is divided by the weight. With weight 1 everywhere
+  the plan is identical to having no region (tested).
+- **Two methods in one piece** (composite.js): both lay the whole piece; the
+  subject method's tiles are kept by their centre, the background's wherever
+  they reach outside the subject (centre or any corner) and clear every kept
+  subject tile by the least gap. Keeping background tiles by centre alone left
+  a bare band half a pitch wide on each side, too narrow for any fill. The kept
+  set goes to core/courses.js as laid tiles (`existing`), which fills the gaps
+  and rebuilds cells, neighbours and sections, so colors, BOM and templates need
+  nothing new. A cut tile's halves are kept or dropped together.
+- What is left at the boundary is gaps narrower than a tile plus its grout; with
+  halves on in either method, they take half tiles.
 
 ## Cut tiles
 

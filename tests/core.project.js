@@ -1,6 +1,7 @@
 import { section, check } from './runner.js';
 import { projectJSON, parseProject, PROJECT_VERSION } from '../src/core/project.js';
 import { defaultTileSet } from '../src/core/tiles.js';
+import { createMask, paintStroke, encodeMask } from '../src/core/regions.js';
 
 const known = {
   methods: ['lattice', 'mixed', 'andamento', 'flowLines'],
@@ -26,6 +27,18 @@ export function run() {
     same(project.len, sample.len) && same(project.tone, sample.tone) && same(project.grout, sample.grout) && project.stock === 'greedy' && project.overage === 15 &&
     same(project.tileSet, sample.tileSet) && project.methodId === 'flowLines' && same(project.params.flowLines, sample.params.flowLines), problems.join('; '));
   check('a sample image is saved by name', parseProject(projectJSON({ ...sample, image: { kind: 'sample', name: 'rhino' } }), known).project.image.name === 'rhino');
+
+  // the subject region: optional, the mask exact
+  const m = paintStroke(createMask(400, 300), { x: 0, y: 0, w: 200, h: 150 }, [60, 50, 120, 90], 15, 1);
+  const withReg = { ...sample, regions: { on: true, priority: 4, subjectMethod: 'andamento', subjectParams: { andamento: { guide: 'regions' } }, mask: encodeMask(m) } };
+  const r = parseProject(projectJSON(withReg), known);
+  check('the subject region round-trips: mask exact, priority, its own method and settings', !r.problems.length && r.project.regions.on && r.project.regions.priority === 4 &&
+    r.project.regions.subjectMethod === 'andamento' && r.project.regions.subjectParams.andamento.guide === 'regions' &&
+    r.project.regions.mask.w === m.w && r.project.regions.mask.data.every((v, i) => v === m.data[i]), r.problems.join('; '));
+  check('a project without regions (saved before them) opens with none, and no problem', !project.regions.on && project.regions.mask === null && !problems.length);
+  const badReg = parseProject(projectJSON({ ...sample, regions: { on: true, priority: 9, subjectMethod: 'voronoi', mask: '3,3;1,2,99' } }), known);
+  check('a bad region falls back, each with a reason', badReg.project.regions.mask === null && badReg.project.regions.priority === 2 &&
+    badReg.project.regions.subjectMethod === '' && badReg.problems.length === 3, badReg.problems.join('; '));
 
   const bad = parseProject(JSON.stringify({
     app: 'Photo2Mosaic', version: 1, image: { kind: 'file', dataURL: 'javascript:alert(1)' },

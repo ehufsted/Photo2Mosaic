@@ -52,6 +52,11 @@ export function run() {
   const ringOut = farOut.length ? c.tiles.filter((t) => isAxis(t) && Math.abs(dist(t) - 45) < P) : [];
   check('background tiles straddling the boundary stay where they clear the subject tiles',ringOut.length > 10 && subjT.length > 10, `${ringOut.length} lattice tiles within a pitch of the boundary`);
   check('the note says how the two met', /gave way at the boundary/.test(c.notes.join(' ')) && /subject \(\d+% of the tiles\): Andamento/.test(c.notes.join(' ')), c.notes[0]);
+  // whole tiles do not fit what is left at the boundary; halves do
+  const ch = runPipeline(disc, set({ regions: { ...reg, subjectParams: { ...reg.subjectParams, halves: true } } }), 'lattice', lat);
+  const added = (n) => +(/(\d+) added in its gaps/.exec(n.join(' ')) || [0, 0])[1];
+  check('with halves on, the boundary gaps take half tiles, still clear of the least gap', added(ch.notes) > added(c.notes) && tileGaps(ch.tiles, 3 * P).min >= 1.5 - 1e-6,
+    `${added(c.notes)} added without halves, ${added(ch.notes)} with`);
   const c2 = runPipeline(disc, set({ regions: reg }), 'lattice', lat);
   check('deterministic', JSON.stringify(c2.tiles) === JSON.stringify(c.tiles));
   check('every tile in a section, and the BOM counts every one', c.sections.reduce((u, sec) => u + sec.tiles.length, 0) === c.tiles.length && c.bom.pieces === c.tiles.length);

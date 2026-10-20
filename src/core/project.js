@@ -6,7 +6,12 @@
 //     tone: {gamma, brightness, saturation},
 //     grout: {color, aware}, stock, overage,
 //     tileSet: {shape, types},
-//     methodId, params: {<method id>: {...}} }
+//     methodId, params: {<method id>: {...}},
+//     regions: {on, priority, subjectMethod, subjectParams: {<method id>: {...}},
+//               mask: run-length text (core/regions.js) | null} }
+//
+// `regions` came after version 1 and is optional: a project without it opens
+// with no subject region.
 //
 // THE PLAN IS NOT SAVED. It is deterministic (seeded where it is random at all),
 // so the same image and settings rebuild it exactly; saving it would only make
@@ -20,6 +25,7 @@
 
 import { parseTileSet } from './tiles.js';
 import { normalizeHex } from './color.js';
+import { decodeMask } from './regions.js';
 
 export const PROJECT_VERSION = 1;
 export const APP = 'Photo2Mosaic';
@@ -74,11 +80,7 @@ export function parseProject(json, known) {
 
   const methodId = known.methods.includes(o.methodId) ? o.methodId : known.methods[0];
   if (o.methodId !== methodId) problems.push(`unknown layout method "${o.methodId}", using ${methodId}`);
-  const params = {};
-  for (const id of known.methods) {
-    const p = (o.params || {})[id];
-    if (p && typeof p === 'object' && !Array.isArray(p)) params[id] = { ...p };
-  }
+  const params = paramsFor(o.params, known.methods);
 
   const project = {
     image,
@@ -96,7 +98,38 @@ export function parseProject(json, known) {
     stock: o.stock === 'greedy' ? 'greedy' : 'optimal',
     overage: num(o.overage, d.overage, 'overage'),
     tileSet, methodId, params,
+    regions: parseRegions(o.regions, known.methods, problems),
   };
   if (o.grout && o.grout.color !== undefined && !normalizeHex(o.grout.color)) problems.push('grout color: unusable, using the default');
   return { project, problems };
+}
+
+/** Per-method params objects, only for methods this app has. */
+function paramsFor(src, methods) {
+  const out = {};
+  for (const id of methods) {
+    const p = (src || {})[id];
+    if (p && typeof p === 'object' && !Array.isArray(p)) out[id] = { ...p };
+  }
+  return out;
+}
+
+export const NO_REGIONS = () => ({ on: false, priority: 2, subjectMethod: '', subjectParams: {}, mask: null });
+
+/** The subject region; absent (older projects) means none. The mask comes back decoded. */
+function parseRegions(r, methods, problems) {
+  const out = NO_REGIONS();
+  if (r === undefined || r === null) return out;
+  if (typeof r !== 'object' || Array.isArray(r)) { problems.push('subject region: unusable, none used'); return out; }
+  out.on = r.on === true;
+  const pr = Number(r.priority);
+  if (Number.isInteger(pr) && pr >= 1 && pr <= 5) out.priority = pr;
+  else if (r.priority !== undefined) problems.push('subject priority: unusable, using ×2');
+  if (r.subjectMethod && methods.includes(r.subjectMethod)) out.subjectMethod = r.subjectMethod;
+  else if (r.subjectMethod) problems.push(`unknown subject layout "${r.subjectMethod}", using the Layout's`);
+  out.subjectParams = paramsFor(r.subjectParams, methods);
+  if (r.mask) {
+    try { out.mask = decodeMask(r.mask); } catch (e) { problems.push(`subject region: ${e.message}; it is not restored`); }
+  }
+  return out;
 }

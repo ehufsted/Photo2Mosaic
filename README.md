@@ -109,9 +109,27 @@ the room (0.5-20 m), beside the image shrunk the same way. It assumes you sit
 0.6 m from a 96 dpi screen, so that one screen pixel is about what the eye
 resolves; the hint says from how far the tiles merge into color.
 
+**Regions** shows the subject region over the image; paint it there.
+
 **Projects**: *Save project* writes the image (its original file) and every
-setting to a `.p2m.json` file; *Open project* restores them and rebuilds the
-same plan.
+setting, the subject region included, to a `.p2m.json` file; *Open project*
+restores them and rebuilds the same plan.
+
+## Subject region
+
+Mark the part of the image that matters most (*Use a subject region*). It
+starts from a suggestion, the image's most detailed area, which you correct
+with the Paint and Erase brush in the Regions view; *Suggest* starts over and
+*Clear* empties it. The region is held in image pixels, so it stays on the
+subject when you resize or recrop the piece.
+
+- **Subject priority** (×1-×5): a color miss in the subject costs that many
+  times one outside. It matters with limited stock: the scarce colors go to the
+  subject first. Cut tiles are cheaper there too.
+- **Subject layout**: the subject can be laid by another method than the rest,
+  for example Andamento around a figure on a plain lattice background. Where
+  the two meet, the subject's tiles win, background tiles that clear them stay,
+  and the gaps left are filled where a tile fits.
 
 ## Outputs
 

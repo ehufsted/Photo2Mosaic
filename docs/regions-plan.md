@@ -34,7 +34,9 @@ Branch `projects-preview-regions`.
 - The subject gets its own method and settings (in the Regions section), the
   background keeps the Layout section's. When they differ:
   1. Lay both over the whole piece; keep the subject method's tiles whose
-     centres are in the subject, the background's whose centres are not.
+     centres are in the subject, the background's that reach outside it
+     (centre or any corner). (Built first by centres alone, which left a bare
+     band at the boundary: see docs/architecture.md.)
   2. At the boundary, the subject wins: a background tile closer than the least
      gap to a subject tile is dropped.
   3. The gaps left along the boundary are filled (the course methods' gap
