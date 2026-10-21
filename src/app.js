@@ -569,6 +569,9 @@ function showRegions() {
   const r = state.regions;
   $('regOn').checked = r.on;
   $('regBody').hidden = !r.on;
+  // the Regions view only while there is a region to paint
+  document.querySelector('#viewSeg [data-view=regions]').hidden = !r.on;
+  if (!r.on && state.view === 'regions') setView('mosaic');
   for (const b of document.querySelectorAll('#regMode button')) b.setAttribute('aria-pressed', String(+b.dataset.paint === r.paint));
   $('regBrush').value = r.brush;
   $('regBrushVal').textContent = `${L(r.brush)} ${unitLabel()}`;
@@ -1206,7 +1209,8 @@ function collectProject() {
   };
 }
 
-async function applyProject(p, problems) {
+/** Every control from a project-shaped object (no image): opening a project, and Reset. */
+function applySettings(p) {
   state.units = p.units;
   state.len = { ...p.len };
   showLengths();
@@ -1231,6 +1235,11 @@ async function applyProject(p, problems) {
   for (const m of METHODS) reg.params[m.id] = { ...defaultsFor(m), ...(pr.subjectParams[m.id] || {}) };
   buildParamUI();
   save();
+}
+
+async function applyProject(p, problems) {
+  applySettings(p);
+  const pr = p.regions || NO_REGIONS(), reg = state.regions;
   const note = problems.length ? ` (with problems: ${problems.join('; ')})` : '';
   if (!p.image) { reg.mask = null; showRegions(); updateToned(); run(); setStatus(`project opened without an image${note}`, 'warn'); return; }
   if (p.image.kind === 'sample') await loadSample(p.image.name, pr.mask);
@@ -1241,7 +1250,29 @@ async function applyProject(p, problems) {
   if (note2) setStatus(`project opened${note2}`, 'warn');
 }
 
+/** Every control back to its default; the image stays. */
+function resetControls() {
+  if (!window.confirm('Reset every control to its default?\n\nThe image stays. The tile set, layout settings and subject region go back to the defaults too: save a project or the tile set first to keep them.')) return;
+  applySettings({ ...projectDefaults(), tileSet: defaultTileSet(), methodId: METHODS[0].id, params: {}, regions: NO_REGIONS() });
+  const reg = state.regions;
+  reg.mask = null;
+  reg.paint = 1;
+  reg.brush = 30;
+  refreshMaskCanvas();
+  showRegions();
+  // the view bar too
+  $('distM').value = 3;
+  $('distCompare').checked = true;
+  $('showSections').checked = false;
+  $('zoom').value = '1';
+  setView('mosaic');
+  updateToned();
+  run();
+  setStatus('every control reset to its default');
+}
+
 function bindProjects() {
+  $('resetAll').addEventListener('click', resetControls);
   $('saveProject').addEventListener('click', () => {
     if (!state.imageSrc) return;
     downloadFile(projectJSON(collectProject()), `${state.imageName}.p2m.json`, 'application/json');
