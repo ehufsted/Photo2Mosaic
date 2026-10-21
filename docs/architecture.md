@@ -153,6 +153,18 @@ sample with the default grey grout, 6 of 12 colors are out of reach that way
 Eight colors from the sphere laid it at mean ΔE 5.8 against 7.8 with the 18
 starter colors.
 
+Suggesting a grout scores each candidate on the palette it would be used with:
+the tiles re-chosen for that grout, every sampled pixel matched to the nearest
+tile + grout mix (as the assignment would), the mean ΔE of that the "miss".
+Of grouts within 0.5 ΔE of the best miss, the one with the least share-weighted
+ΔE to the tiles wins (the quietest grid). Scoring by miss alone would pick
+among many near-equal mid grouts arbitrarily; the tie-break is what turns a
+flat image's suggestion into its own color. Measured: rhino, 12 colors,
+#f5f1e9 at miss 3.5 against 4.2 for the default grey, and the plan's mean ΔE
+went from 5.9 (starter tiles, default grout) to 2.7; Starry Night #1e4c6c at
+4.2 against 18.4 over near-white. A coarse 9³ grid then local refinement costs
+0.14 s for 12 colors, 0.4 s for 40.
+
 ## The subject region
 
 - **The mask is in image pixels** (core/regions.js, the longest side up to 1024),

@@ -455,6 +455,12 @@
   <div class="row"><label for="palSize">Tile size</label><input type="number" id="palSize" min="0" step="any" value="20"><span class="unit u"></span></div>
   <div class="row"><label for="palMode">Into the set</label><select id="palMode"><option value="replace">Replace the tile types</option><option value="add">Add to them</option></select></div>
   <label class="check" title="choose each tile so that tile + grout, as the eye mixes them, looks like the image's color"><input type="checkbox" id="palGrout" checked> Allow for the grout</label>
+  <label class="check" title="the grout that lets these tiles reach the image's colors best; of grouts about as good, the one that shows the grid least"><input type="checkbox" id="palSuggest"> Suggest a grout color too</label>
+  <div class="picked" id="palGroutRow" hidden>
+    <span class="big" id="palGroutSw"></span>
+    <span id="palGroutText"></span>
+    <label class="check" title="real grouts are mostly neutral: search greys only"><input type="checkbox" id="palNeutral"> Greys only</label>
+  </div>
   <div id="palSwatches" class="palswatches"></div>
   <p class="note" id="palNote"></p>
   <div class="buttons"><button class="primary" id="palApply">Use these colors</button><button id="palClose">Cancel</button></div>

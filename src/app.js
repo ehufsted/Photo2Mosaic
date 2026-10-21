@@ -20,7 +20,7 @@ import { sectionSVG, pieceSVG, tilesBox, labelSize, downloadFile } from './core/
 import { planHTML, PAPERS, pageWindows, fmtLen, areaText, volumeText } from './core/printout.js';
 import { bomCSV } from './core/bom.js';
 import { generateSample } from './app/samples.js';
-import { extractPalette } from './core/palette.js';
+import { extractPalette, paletteClusters, suggestGrout } from './core/palette.js';
 import { projectJSON, parseProject, NO_REGIONS } from './core/project.js';
 import { createMask, paintStroke, suggestMask, encodeMask, maskShare } from './core/regions.js';
 import { shrinkLinear, meanDeltaE, apparentPx, mergeDistance, SCREEN_M } from './core/distance.js';
@@ -410,17 +410,30 @@ function bindPhoto() {
 /** The share of a cell the grout takes, for the set's shape at size s (mm). */
 const groutShare = (shape, s) => Math.max(0, 1 - tileArea(shape, s) / cellArea(shape, s, state.len.grout));
 
+/** The palette, and the suggested grout when asked for (null otherwise); the palette allows for that grout. */
 function paletteFromImage() {
-  if (!state.rgba) return [];
+  if (!state.rgba) return { pal: [], sug: null };
   const n = Math.max(2, Math.min(40, parseInt($('palN').value, 10) || 12));
   const size = toMm(parseFloat($('palSize').value) || 20, state.units);
   const toned = applyTone(state.rgba, num('gamma'), num('brightness'), num('saturation'));
-  const allow = $('palGrout').checked;
-  return extractPalette(toned, n, allow ? { grout: hexToLinear($('groutColor').value), groutFrac: groutShare(state.tileSet.shape, size) } : {});
+  const allow = $('palGrout').checked, groutFrac = groutShare(state.tileSet.shape, size);
+  const clusters = paletteClusters(toned, n);
+  const sug = $('palSuggest').checked
+    ? suggestGrout(toned, n, { groutFrac, allow, neutral: $('palNeutral').checked, current: hexToLinear($('groutColor').value), clusters })
+    : null;
+  const grout = sug ? sug.rgb : hexToLinear($('groutColor').value);
+  return { pal: extractPalette(toned, n, allow ? { grout, groutFrac, clusters } : { clusters }), sug };
 }
 
 function renderPalette() {
-  const pal = paletteFromImage();
+  const { pal, sug } = paletteFromImage();
+  $('palGroutRow').hidden = !sug;
+  if (sug) {
+    const cur = $('groutColor').value;
+    $('palGroutSw').style.background = sug.hex;
+    $('palGroutText').textContent = `grout ${sug.hex}: these tiles over it miss the image by ΔE ${sug.miss.toFixed(1)} on average ` +
+      `(${sug.current.miss.toFixed(1)} over your ${cur}); grid contrast ${sug.contrast.toFixed(0)} (${sug.current.contrast.toFixed(0)})`;
+  }
   $('palSwatches').innerHTML = pal.map((q) =>
     `<div class="palswatch" title="tile ${q.hex}; with its grout it looks like ${q.seen}${q.clipped ? ` (out of reach: the nearest tile still misses by ΔE ${q.miss.toFixed(1)} with this grout)` : ''}">` +
     `<span class="chip" style="background:${q.hex}"></span><span class="seen" style="background:${q.seen}"></span>` +
@@ -428,7 +441,7 @@ function renderPalette() {
   const clipped = pal.filter((q) => q.clipped).length;
   $('palNote').textContent = `${pal.length} colors, largest share first: each tile, and beside it the image color it stands for.` +
     (clipped ? ` ${clipped} marked ⚠ cannot be reached with this grout: even the nearest tile misses by more than 2 ΔE (a darker or lighter grout, or narrower joints, would help).` : '');
-  return pal;
+  return { pal, sug };
 }
 
 function bindPalette() {
@@ -441,12 +454,17 @@ function bindPalette() {
     $('paletteDlg').showModal();
   });
   let timer = null;
-  for (const id of ['palN', 'palSize', 'palGrout']) {
-    $(id).addEventListener(id === 'palGrout' ? 'change' : 'input', () => { clearTimeout(timer); timer = setTimeout(renderPalette, 150); });
+  for (const id of ['palN', 'palSize', 'palGrout', 'palSuggest', 'palNeutral']) {
+    $(id).addEventListener($(id).type === 'checkbox' ? 'change' : 'input', () => { clearTimeout(timer); timer = setTimeout(renderPalette, 150); });
   }
   $('palApply').addEventListener('click', () => {
-    const pal = paletteFromImage();
+    clearTimeout(timer);
+    const { pal, sug } = renderPalette();
     if (!pal.length) return;
+    if (sug) {
+      $('groutColor').value = sug.hex;
+      $('groutHex').textContent = sug.hex;
+    }
     const size = toMm(parseFloat($('palSize').value) || 20, state.units);
     const types = pal.map((q, i) => ({ name: `Image ${i + 1} (${Math.round(100 * q.share)}%)`, hex: q.hex, size, count: null, use: true }));
     if ($('palMode').value === 'add') state.tileSet.types.push(...types);
@@ -454,7 +472,7 @@ function bindPalette() {
     $('paletteDlg').close();
     renderTypes();
     changed();
-    setStatus(`${types.length} tile colors from the image`);
+    setStatus(`${types.length} tile colors from the image${sug ? `, grout ${sug.hex}` : ''}`);
   });
   $('palClose').addEventListener('click', () => $('paletteDlg').close());
 }

@@ -13,7 +13,11 @@ templates to lay it on.
   the set or adding to it: a starting palette, or a shopping list to match real
   tiles against. *Allow for the grout* picks each tile so that, mixed with its
   grout as the eye sees it, it looks like the image's color; colors no tile can
-  show over that grout are marked.
+  show over that grout are marked. *Suggest a grout color too* picks the grout
+  that lets those tiles come closest to the image, and of grouts about as good
+  (within 0.5 ΔE), the one closest to the tiles, so the grid of joints shows
+  least; *Greys only* keeps to neutral grouts. The dialog compares it with your
+  current grout, and *Use these colors* sets both.
 - **Untrimmed:** no tile is ever cut. Tiles sit on the shape's own lattice with one
   grout width between neighbours, and any that would cross the edge gap are left
   out.

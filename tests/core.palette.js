@@ -1,5 +1,5 @@
 import { section, check, num, makeRGBA, plain } from './runner.js';
-import { extractPalette } from '../src/core/palette.js';
+import { extractPalette, suggestGrout } from '../src/core/palette.js';
 import { hexToLinear, rgbToOKLab, deltaE, mixLinear } from '../src/core/color.js';
 import { runPipeline } from '../src/pipeline.js';
 import { defaultsFor, byId } from '../src/methods/index.js';
@@ -12,7 +12,7 @@ const three = makeRGBA(200, 100, (x) => (x < 100 ? [192, 48, 32] : x < 160 ? [32
 const HEX = ['#c03020', '#2050c0', '#e8dab4'];
 
 export function run() {
-  section('core.palette', 'N colors from the image by k-means in OKLab (seeded, so repeatable). Predictions: three flat regions give their three colors and their shares; asking for more colors than the image has gives only those; allowing for the grout makes tile + grout look like the cluster.');
+  section('core.palette', 'N colors from the image by k-means in OKLab (seeded, so repeatable). Predictions: three flat regions give their three colors and their shares; asking for more colors than the image has gives only those; allowing for the grout makes tile + grout look like the cluster; a suggested grout reaches the colors of the image first, then shows the least grid.');
 
   const p = extractPalette(three, 3);
   check('three flat regions: their colors, largest share first', p.length === 3 && p.every((q, i) => dE(q.hex, HEX[i]) < 1),
@@ -44,4 +44,27 @@ export function run() {
   const without = runPipeline(three, set(p), 'lattice', lat0).stats.meanDE;
   check('allowing for the grout, end to end (grey grout, grout-aware matching): closer than the plain palette', withAllow < without,
     `mean ΔE ${num(withAllow, 2)} allowing for it, ${num(without, 2)} without; ${allow.filter((q) => q.clipped).length} of 3 clipped`);
+
+  // suggesting a grout: reach first, then the quietest grid
+  const L = (rgb) => rgbToOKLab(...rgb)[0];
+  const light = makeRGBA(200, 100, (x, y) => (x > 40 && x < 70 && y > 30 && y < 60 ? [30, 30, 30] : [250, 248, 244]));
+  const dark = makeRGBA(200, 100, (x, y) => (x > 40 && x < 70 && y > 30 && y < 60 ? [240, 240, 240] : [18, 20, 26]));
+  const cur = hexToLinear(gHex);
+  const sl = suggestGrout(light, 6, { groutFrac: share, current: cur }), sd = suggestGrout(dark, 6, { groutFrac: share, current: cur });
+  check('a mostly white image gets a light grout, a mostly dark one a dark grout (no tile reaches white over dark grout, or black over light)',
+    L(sl.rgb) > 0.9 && L(sd.rgb) < 0.35, `${sl.hex} (L ${num(L(sl.rgb), 2)}), ${sd.hex} (L ${num(L(sd.rgb), 2)})`);
+  check('and each misses less than the default grey grout would', sl.miss < sl.current.miss && sd.miss < sd.current.miss,
+    `ΔE ${num(sl.miss, 2)} vs ${num(sl.current.miss, 2)}; ${num(sd.miss, 2)} vs ${num(sd.current.miss, 2)}`);
+  const flat = makeRGBA(100, 50, () => [140, 110, 80]);
+  const sf = suggestGrout(flat, 4, { groutFrac: share });
+  check('a flat image (any mid grout reaches it): the quietest grid, a grout close to the color itself', dE(sf.hex, '#8c6e50') < 4,
+    `${sf.hex}, ${num(dE(sf.hex, '#8c6e50'), 1)} ΔE from the image; contrast ${num(sf.contrast, 1)}`);
+  const sn = suggestGrout(three, 3, { groutFrac: share, neutral: true });
+  check('greys only: a neutral grout', sn.rgb[0] === sn.rgb[1] && sn.rgb[1] === sn.rgb[2], sn.hex);
+  check('repeatable', JSON.stringify(suggestGrout(light, 6, { groutFrac: share })) === JSON.stringify(suggestGrout(light, 6, { groutFrac: share })));
+  // end to end: the image's palette allowing for the suggested grout, against the same with the default grout
+  const pal = (g) => extractPalette(light, 6, { grout: hexToLinear(g), groutFrac: share });
+  const lay = (g) => runPipeline(light, { ...set(pal(g)), groutColor: g }, 'lattice', lat0).stats.meanDE;
+  check('end to end: the palette over the suggested grout lays the image closer than over the default grout', lay(sl.hex) < lay(gHex),
+    `mean ΔE ${num(lay(sl.hex), 2)} with ${sl.hex}, ${num(lay(gHex), 2)} with ${gHex}`);
 }
