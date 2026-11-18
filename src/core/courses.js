@@ -142,6 +142,7 @@ function arc(pts, closed) {
  * @param {number} [o.sectionMm]
  * @param {number} [o.minGap=grout]  the least gap allowed between tiles, mm
  * @param {boolean} [o.fillPools=true]
+ * @param {object[]} [o.existing]  tiles already laid (a composite), taken as they are
  * @param {boolean} [o.halves=false]  then fill what is left with cut halves (squares):
  *   in line with the courses first, then free, turned to the nearest course
  * @param {boolean} [o.diagHalves=true]  free halves may be diagonal (tried last)
@@ -158,7 +159,9 @@ export function tilesFromCourses(o) {
   const courseOf = [];
   const grid = new Map();
   const key = (i, j) => `${i},${j}`;
+  let maxOut = outR;   // the largest circumscribed radius laid (a composite may hold large tiles)
   const add = (t, course) => {
+    if ((t.outR ?? 0) > maxOut) maxOut = t.outR;
     const k = key(Math.floor(t.cx / P), Math.floor(t.cy / P));
     if (!grid.has(k)) grid.set(k, []);
     grid.get(k).push(accepted.length);
@@ -174,10 +177,9 @@ export function tilesFromCourses(o) {
     }
     return true;
   };
-  const near = 2 * outR + g;
   const clear = (t) => {
     if (!inPiece(t)) return false;
-    const i0 = Math.floor(t.cx / P), j0 = Math.floor(t.cy / P), reach = Math.ceil(near / P);
+    const i0 = Math.floor(t.cx / P), j0 = Math.floor(t.cy / P), reach = Math.ceil(((t.outR ?? outR) + maxOut + g) / P);
     for (let i = i0 - reach; i <= i0 + reach; i++) {
       for (let j = j0 - reach; j <= j0 + reach; j++) {
         for (const n of grid.get(key(i, j)) || []) {
@@ -192,6 +194,13 @@ export function tilesFromCourses(o) {
     }
     return true;
   };
+
+  // 0: tiles laid already (a composite of two layouts, src/composite.js): taken
+  // as they are, with their own size, row and cut, before any course
+  for (const t of o.existing || []) {
+    const r = radii(t);
+    add({ ...t, inR: t.inR ?? r.inR, outR: t.outR ?? r.outR }, t.row ?? 0);
+  }
 
   // 1-2: along the courses, by priority (stable on the given order)
   const box = [edge + inR, edge + inR, W - edge - inR, H - edge - inR];
@@ -324,7 +333,7 @@ export function tilesFromCourses(o) {
       const cx = ((i % w) + 0.5) / k, cy = (Math.floor(i / w) + 0.5) / k;
       // free halves take the angle of the nearest course tile, so they line up
       // with the row beside them; straight halves first, diagonals last (if allowed)
-      const near = withHalves ? courseAngleNear(cx, cy) : null;
+      const near = withHalves || o.existing ? courseAngleNear(cx, cy) : null;
       const a = near ?? (o.dirAt ? o.dirAt(cx, cy) : 0);
       const tries = withHalves
         ? [makeHalf('straight', cx, cy, s, g, a), makeHalf('straight', cx, cy, s, g, a + Math.PI / 2),
@@ -344,7 +353,7 @@ export function tilesFromCourses(o) {
   const nbrs = vc.map((c) => (c ? [...new Set(c.lab.filter((l) => l >= 0))].sort((a, b) => a - b) : []));
 
   const tiles = accepted.map((t, i) => ({
-    ...t, cell: cells[i], size: s, sizeIdx: 0, row: courseOf[i], base: [i],
+    ...t, cell: cells[i], size: t.size ?? s, sizeIdx: t.sizeIdx ?? 0, row: courseOf[i], base: [i],
   }));
   const sections = sectionsByPosition(tiles, o.sectionMm);
   tiles.forEach((t, i) => { t.sec = sections.secOf[i]; });
@@ -420,6 +429,19 @@ function boxOf(pts) {
     y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]);
   }
   return [x0, x1, y0, y1];
+}
+
+/** A tile's inscribed and circumscribed radii about its centre, for the quick gap bounds. */
+function radii(t) {
+  if (t.kind === 'circle') return { inR: t.r, outR: t.r };
+  let inR = Infinity, outR = 0;
+  const n = t.pts.length / 2;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    outR = Math.max(outR, Math.hypot(t.pts[2 * i] - t.cx, t.pts[2 * i + 1] - t.cy));
+    inR = Math.min(inR, pointSeg(t.cx, t.cy, t.pts[2 * i], t.pts[2 * i + 1], t.pts[2 * j], t.pts[2 * j + 1]));
+  }
+  return { inR: inside(t.pts, t.cx, t.cy) ? inR : 0, outR };
 }
 
 /** Distance from a point to a convex polygon (0 inside). */

@@ -71,17 +71,20 @@ export function kmeansPoints(rgba, n, seed, toPoint, budget = 20000) {
   return { centers: keep.map((k) => centers[k]), mass: keep.map((k) => mass[k] / N) };
 }
 
+/** The image's N clusters in OKLab, shared by extractPalette and suggestGrout (pass as o.clusters). */
+export const paletteClusters = (rgba, n, seed = 1) => kmeansPoints(rgba, Math.max(1, Math.round(n)), seed, (r, g, b) => rgbToOKLab(r, g, b));
+
 /**
  * @param {{width, height, data}} rgba  encoded pixels (after Tone)
  * @param {number} n  how many colors (fewer come back if the image has fewer)
- * @param {{seed?:number, grout?:number[], groutFrac?:number}} o
+ * @param {{seed?:number, grout?:number[], groutFrac?:number, clusters?:object}} o
  *   grout (linear rgb) and groutFrac (0..1) to allow for the grout
  * @returns {Array<{hex:string, share:number, seen:string, miss:number, clipped:boolean}>}
  *   largest share first; `seen` is the cluster's own color (what the tile plus
  *   grout should look like), `hex` the tile to use
  */
 export function extractPalette(rgba, n, o = {}) {
-  const { centers, mass } = kmeansPoints(rgba, Math.max(1, Math.round(n)), o.seed ?? 1, (r, g, b) => rgbToOKLab(r, g, b));
+  const { centers, mass } = o.clusters || paletteClusters(rgba, n, o.seed);
   const f = o.grout ? Math.max(0, Math.min(0.95, o.groutFrac ?? 0)) : 0;
   const out = centers.map((c, k) => {
     const seen = oklabToRgb(c).map((v) => Math.max(0, Math.min(1, v)));
@@ -93,4 +96,89 @@ export function extractPalette(rgba, n, o = {}) {
     return { hex: linearToHex(tile), seen: linearToHex(seen), share: mass[k], miss, clipped: miss > REACH };
   });
   return out.sort((a, b) => b.share - a.share);
+}
+
+// SUGGESTING A GROUT. The grout is a share f of every cell, so it bounds what any
+// tile can look like: over grout g a cell can only show f·g + (1 − f)·t for t a
+// tile color in [0, 1]. A grout is scored on the palette it would be used with:
+// each cluster's tile is chosen for that grout (as above, or the cluster's own
+// color when not allowing for it), and each sampled pixel is matched to the
+// nearest tile + grout mix, as the assignment would. Two numbers result:
+//   miss      the mean ΔE of those matches: what this grout costs in color;
+//   contrast  the mean ΔE between the grout and the tiles (by share): how
+//             strongly the grid of joints shows from close up.
+// REACH FIRST, THEN THE QUIETEST GRID: of the grouts whose miss is within TIE
+// of the best, the one with the least contrast. Searched over a coarse grid of
+// colors (or greys only), then refined around the choice in finer steps.
+
+const TIE = 0.5;   // ΔE of miss treated as equal, to choose by contrast instead
+
+/**
+ * @param {{width, height, data}} rgba  encoded pixels (after Tone)
+ * @param {number} n  palette size
+ * @param {{groutFrac:number, allow?:boolean, neutral?:boolean, current?:number[],
+ *          seed?:number, clusters?:object, budget?:number}} o
+ *   allow: tiles chosen allowing for the grout (default true); neutral: greys
+ *   only; current: the grout in use (linear rgb), scored for comparison
+ * @returns {{hex:string, rgb:number[], miss:number, contrast:number, current:null|{miss, contrast}}}
+ */
+export function suggestGrout(rgba, n, o) {
+  const f = Math.max(0, Math.min(0.95, o.groutFrac ?? 0));
+  const allow = o.allow !== false;
+  const { centers, mass } = o.clusters || paletteClusters(rgba, n, o.seed);
+  const seen = centers.map((c) => oklabToRgb(c).map((v) => Math.max(0, Math.min(1, v))));
+  // pixels to score on, in OKLab
+  const total = rgba.width * rgba.height;
+  const stride = Math.max(1, Math.floor(total / (o.budget ?? 4000)));
+  const px = [];
+  for (let i = 0; i < total; i += stride) {
+    const q = 4 * i;
+    px.push(rgbToOKLab(LINEAR_LUT[rgba.data[q]], LINEAR_LUT[rgba.data[q + 1]], LINEAR_LUT[rgba.data[q + 2]]));
+  }
+  const score = (g) => {
+    const tiles = seen.map((s) => (allow && f > 0 ? s.map((v, d) => Math.max(0, Math.min(1, (v - f * g[d]) / (1 - f)))) : s));
+    const mixes = tiles.map((t) => rgbToOKLab(...mixLinear(t, g, f)));
+    let miss = 0;
+    for (const p of px) {
+      let best = Infinity;
+      for (const m of mixes) {
+        const d = (p[0] - m[0]) ** 2 + (p[1] - m[1]) ** 2 + (p[2] - m[2]) ** 2;
+        if (d < best) best = d;
+      }
+      miss += 100 * Math.sqrt(best);
+    }
+    const gl = rgbToOKLab(...g);
+    let contrast = 0;
+    tiles.forEach((t, k) => { contrast += mass[k] * deltaE(rgbToOKLab(...t), gl); });
+    return { miss: miss / px.length, contrast };
+  };
+
+  // candidates as encoded 0-255 triples; every score kept, keyed by color
+  const seenC = new Map();
+  const visit = (r, g, b) => {
+    const c = [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))));
+    const key = c.join(',');
+    if (!seenC.has(key)) seenC.set(key, { c, ...score(c.map((v) => LINEAR_LUT[v])) });
+  };
+  const choose = () => {
+    let best = Infinity;
+    for (const e of seenC.values()) best = Math.min(best, e.miss);
+    let pick = null;
+    for (const e of seenC.values()) if (e.miss <= best + TIE && (!pick || e.contrast < pick.contrast)) pick = e;
+    return pick;
+  };
+  const coarse = [0, 32, 64, 96, 128, 160, 192, 224, 255];
+  if (o.neutral) for (let v = 0; v <= 255; v += 8) visit(v, v, v);
+  else for (const r of coarse) for (const g of coarse) for (const b of coarse) visit(r, g, b);
+  for (const step of o.neutral ? [4, 2, 1] : [16, 8, 4, 2]) {
+    for (let moved = true, guard = 0; moved && guard < 20; guard++) {
+      const at = choose().c;
+      if (o.neutral) for (const d of [-step, step]) visit(at[0] + d, at[0] + d, at[0] + d);
+      else for (const dr of [-step, 0, step]) for (const dg of [-step, 0, step]) for (const db of [-step, 0, step]) visit(at[0] + dr, at[1] + dg, at[2] + db);
+      moved = choose().c !== at;
+    }
+  }
+  const pick = choose();
+  const rgb = pick.c.map((v) => LINEAR_LUT[v]);
+  return { hex: linearToHex(rgb), rgb, miss: pick.miss, contrast: pick.contrast, current: o.current ? score(o.current) : null };
 }

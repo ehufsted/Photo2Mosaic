@@ -13,7 +13,11 @@ templates to lay it on.
   the set or adding to it: a starting palette, or a shopping list to match real
   tiles against. *Allow for the grout* picks each tile so that, mixed with its
   grout as the eye sees it, it looks like the image's color; colors no tile can
-  show over that grout are marked.
+  show over that grout are marked. *Suggest a grout color too* picks the grout
+  that lets those tiles come closest to the image, and of grouts about as good
+  (within 0.5 ΔE), the one closest to the tiles, so the grid of joints shows
+  least; *Greys only* keeps to neutral grouts. The dialog compares it with your
+  current grout, and *Use these colors* sets both.
 - **Untrimmed:** no tile is ever cut. Tiles sit on the shape's own lattice with one
   grout width between neighbours, and any that would cross the edge gap are left
   out.
@@ -99,6 +103,37 @@ With stock counts, **Optimal** finds the assignment with the least total color e
 that never uses more of a type than you have (exactly: a min-cost flow), and places
 as few tiles beyond your stock as possible. **Greedy** respects the counts too and
 dithers, but is order-dependent.
+
+## Views
+
+Mosaic, Numbers (each tile's type number, as on the templates), Source,
+Difference (ΔE per tile), Guides (the outlines and courses the course methods
+followed) and **Distance**: the mosaic at the size it would look from across
+the room (0.5-20 m), beside the image shrunk the same way. It assumes you sit
+0.6 m from a 96 dpi screen, so that one screen pixel is about what the eye
+resolves; the hint says from how far the tiles merge into color.
+
+**Regions** shows the subject region over the image; paint it there.
+
+**Projects**: *Save project* writes the image (its original file) and every
+setting, the subject region included, to a `.p2m.json` file; *Open project*
+restores them and rebuilds the same plan.
+
+## Subject region
+
+Mark the part of the image that matters most (*Use a subject region*). It
+starts from a suggestion, the image's most detailed area, which you correct
+with the Paint and Erase brush in the Regions view; *Suggest* starts over and
+*Clear* empties it. The region is held in image pixels, so it stays on the
+subject when you resize or recrop the piece.
+
+- **Subject priority** (×1-×5): a color miss in the subject costs that many
+  times one outside. It matters with limited stock: the scarce colors go to the
+  subject first. Cut tiles are cheaper there too.
+- **Subject layout**: the subject can be laid by another method than the rest,
+  for example Andamento around a figure on a plain lattice background. Where
+  the two meet, the subject's tiles win, background tiles that clear them stay,
+  and the gaps left are filled where a tile fits.
 
 ## Outputs
 

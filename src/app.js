@@ -20,7 +20,11 @@ import { sectionSVG, pieceSVG, tilesBox, labelSize, downloadFile } from './core/
 import { planHTML, PAPERS, pageWindows, fmtLen, areaText, volumeText } from './core/printout.js';
 import { bomCSV } from './core/bom.js';
 import { generateSample } from './app/samples.js';
-import { extractPalette } from './core/palette.js';
+import { extractPalette, paletteClusters, suggestGrout } from './core/palette.js';
+import { projectJSON, parseProject, NO_REGIONS } from './core/project.js';
+import { createMask, paintStroke, suggestMask, encodeMask, maskShare } from './core/regions.js';
+import { shrinkLinear, meanDeltaE, apparentPx, mergeDistance, SCREEN_M } from './core/distance.js';
+import { DEFAULTS } from './core/units.js';
 import { tileArea, cellArea } from './core/lattice.js';
 
 const $ = (id) => document.getElementById(id);
@@ -31,12 +35,18 @@ const LEN_IDS = ['widthMm', 'heightMm', 'grout', 'edge', 'sectionMm', 'thickness
 const state = {
   rgba: null,           // {width, height, data} as loaded
   imageName: 'mosaic',
+  imageSrc: null,       // where the image came from, for projects: {kind:'sample', name} | {kind:'file', name, dataURL}
   toned: null,          // canvas of the toned image, for the Source view
   units: 'mm',
   len: { widthMm: 600, heightMm: 0, grout: 3, edge: 3, sectionMm: 300, thickness: 4 },
   tileSet: defaultTileSet(),
   methodId: METHODS[0].id,
   params: Object.fromEntries(METHODS.map((m) => [m.id, defaultsFor(m)])),
+  // the subject region (core/regions.js): the mask is per image, in image pixels;
+  // params holds the subject layout's settings per method, apart from the Layout's
+  regions: { on: false, mask: null, priority: 2, subjectMethod: '', params: Object.fromEntries(METHODS.map((m) => [m.id, defaultsFor(m)])), paint: 1, brush: 30 },
+  maskCanvas: null,     // the mask as a tinted canvas, for the Regions view
+  brushAt: null,        // the brush under the mouse in the Regions view, mm
   view: 'mosaic',
   plan: null,
   hit: null,            // spatial hash over the plan's tiles, for hover
@@ -55,6 +65,8 @@ function save() {
       units: state.units, len: state.len, tileSet: state.tileSet, methodId: state.methodId, params: state.params,
       groutColor: $('groutColor').value, groutAware: $('groutAware').checked, stock: $('stock').value,
       overage: $('overage').value,
+      // the region's settings, not its mask: that belongs to one image (a project keeps it)
+      regions: { on: state.regions.on, priority: state.regions.priority, subjectMethod: state.regions.subjectMethod, params: state.regions.params, brush: state.regions.brush },
     }));
   } catch { /* storage unavailable */ }
 }
@@ -72,6 +84,15 @@ function restore() {
   if (typeof o.groutAware === 'boolean') $('groutAware').checked = o.groutAware;
   if (o.stock === 'greedy' || o.stock === 'optimal') $('stock').value = o.stock;
   if (isFinite(o.overage)) $('overage').value = o.overage;
+  const r = o.regions;
+  if (r && typeof r === 'object') {
+    const reg = state.regions;
+    reg.on = r.on === true;
+    if (Number.isInteger(r.priority) && r.priority >= 1 && r.priority <= 5) reg.priority = r.priority;
+    if (METHODS.some((m) => m.id === r.subjectMethod)) reg.subjectMethod = r.subjectMethod;
+    if (r.params) for (const m of METHODS) reg.params[m.id] = { ...defaultsFor(m), ...(r.params[m.id] || {}) };
+    if (r.brush >= 2 && r.brush <= 200) reg.brush = r.brush;
+  }
 }
 
 // ------------------------------------------------------------------ worker
@@ -143,7 +164,16 @@ function readSettings() {
     stock: $('stock').value,
     overage: num('overage') || 0,
     gamma: num('gamma'), brightness: num('brightness'), saturation: num('saturation'),
+    regions: regionSettings(),
   };
+}
+
+/** The region as the pipeline takes it (s.regions), or null when there is none to use. */
+function regionSettings() {
+  const r = state.regions;
+  if (!r.on || !r.mask || !maskShare(r.mask)) return null;
+  const subjectMethod = r.subjectMethod && r.subjectMethod !== state.methodId ? r.subjectMethod : null;
+  return { on: true, mask: r.mask, priority: r.priority, subjectMethod, subjectParams: subjectMethod ? r.params[subjectMethod] : undefined };
 }
 
 /** Catch settings the pipeline would reject, and say why here rather than as an error. */
@@ -203,6 +233,7 @@ function bindLengths() {
       state.units = b.dataset.units;
       showLengths();
       renderTypes();
+      showRegions();
       updatePieceNote(readSettings());
       updateStats();
       renderBom();
@@ -379,17 +410,30 @@ function bindPhoto() {
 /** The share of a cell the grout takes, for the set's shape at size s (mm). */
 const groutShare = (shape, s) => Math.max(0, 1 - tileArea(shape, s) / cellArea(shape, s, state.len.grout));
 
+/** The palette, and the suggested grout when asked for (null otherwise); the palette allows for that grout. */
 function paletteFromImage() {
-  if (!state.rgba) return [];
+  if (!state.rgba) return { pal: [], sug: null };
   const n = Math.max(2, Math.min(40, parseInt($('palN').value, 10) || 12));
   const size = toMm(parseFloat($('palSize').value) || 20, state.units);
   const toned = applyTone(state.rgba, num('gamma'), num('brightness'), num('saturation'));
-  const allow = $('palGrout').checked;
-  return extractPalette(toned, n, allow ? { grout: hexToLinear($('groutColor').value), groutFrac: groutShare(state.tileSet.shape, size) } : {});
+  const allow = $('palGrout').checked, groutFrac = groutShare(state.tileSet.shape, size);
+  const clusters = paletteClusters(toned, n);
+  const sug = $('palSuggest').checked
+    ? suggestGrout(toned, n, { groutFrac, allow, neutral: $('palNeutral').checked, current: hexToLinear($('groutColor').value), clusters })
+    : null;
+  const grout = sug ? sug.rgb : hexToLinear($('groutColor').value);
+  return { pal: extractPalette(toned, n, allow ? { grout, groutFrac, clusters } : { clusters }), sug };
 }
 
 function renderPalette() {
-  const pal = paletteFromImage();
+  const { pal, sug } = paletteFromImage();
+  $('palGroutRow').hidden = !sug;
+  if (sug) {
+    const cur = $('groutColor').value;
+    $('palGroutSw').style.background = sug.hex;
+    $('palGroutText').textContent = `grout ${sug.hex}: these tiles over it miss the image by ΔE ${sug.miss.toFixed(1)} on average ` +
+      `(${sug.current.miss.toFixed(1)} over your ${cur}); grid contrast ${sug.contrast.toFixed(0)} (${sug.current.contrast.toFixed(0)})`;
+  }
   $('palSwatches').innerHTML = pal.map((q) =>
     `<div class="palswatch" title="tile ${q.hex}; with its grout it looks like ${q.seen}${q.clipped ? ` (out of reach: the nearest tile still misses by ΔE ${q.miss.toFixed(1)} with this grout)` : ''}">` +
     `<span class="chip" style="background:${q.hex}"></span><span class="seen" style="background:${q.seen}"></span>` +
@@ -397,7 +441,7 @@ function renderPalette() {
   const clipped = pal.filter((q) => q.clipped).length;
   $('palNote').textContent = `${pal.length} colors, largest share first: each tile, and beside it the image color it stands for.` +
     (clipped ? ` ${clipped} marked ⚠ cannot be reached with this grout: even the nearest tile misses by more than 2 ΔE (a darker or lighter grout, or narrower joints, would help).` : '');
-  return pal;
+  return { pal, sug };
 }
 
 function bindPalette() {
@@ -410,12 +454,17 @@ function bindPalette() {
     $('paletteDlg').showModal();
   });
   let timer = null;
-  for (const id of ['palN', 'palSize', 'palGrout']) {
-    $(id).addEventListener(id === 'palGrout' ? 'change' : 'input', () => { clearTimeout(timer); timer = setTimeout(renderPalette, 150); });
+  for (const id of ['palN', 'palSize', 'palGrout', 'palSuggest', 'palNeutral']) {
+    $(id).addEventListener($(id).type === 'checkbox' ? 'change' : 'input', () => { clearTimeout(timer); timer = setTimeout(renderPalette, 150); });
   }
   $('palApply').addEventListener('click', () => {
-    const pal = paletteFromImage();
+    clearTimeout(timer);
+    const { pal, sug } = renderPalette();
     if (!pal.length) return;
+    if (sug) {
+      $('groutColor').value = sug.hex;
+      $('groutHex').textContent = sug.hex;
+    }
     const size = toMm(parseFloat($('palSize').value) || 20, state.units);
     const types = pal.map((q, i) => ({ name: `Image ${i + 1} (${Math.round(100 * q.share)}%)`, hex: q.hex, size, count: null, use: true }));
     if ($('palMode').value === 'add') state.tileSet.types.push(...types);
@@ -423,7 +472,7 @@ function bindPalette() {
     $('paletteDlg').close();
     renderTypes();
     changed();
-    setStatus(`${types.length} tile colors from the image`);
+    setStatus(`${types.length} tile colors from the image${sug ? `, grout ${sug.hex}` : ''}`);
   });
   $('palClose').addEventListener('click', () => $('paletteDlg').close());
 }
@@ -444,15 +493,16 @@ function buildParamUI() {
   const m = byId(state.methodId);
   $('methodBlurb').textContent = m.blurb;
   const env = { shape: state.tileSet.shape, nSizes: sizesInUse(state.tileSet.types).length };
-  renderParams($('methodParams'), m.params, state.params[m.id], env);
+  renderParams($('methodParams'), m.params, state.params[m.id], env, buildParamUI, 'param');
+  buildRegionParamUI();   // "same as the Layout" names the Layout method
 }
 
-/** Controls for a method's params, as in HalftoneCuttable: range, select or checkbox. */
-function renderParams(host, defs, values, env) {
+/** Controls for a method's params, as in HalftoneCuttable: range, select or checkbox; `rebuild` redraws them when one gates others. */
+function renderParams(host, defs, values, env, rebuild, prefix) {
   host.innerHTML = '';
   for (const p of defs) {
     if (!paramVisible(p, values, env)) continue;
-    const id = `param-${p.key}`;
+    const id = `${prefix}-${p.key}`;
     let el;
     if (p.type === 'checkbox') {
       el = document.createElement('label');
@@ -460,7 +510,7 @@ function renderParams(host, defs, values, env) {
       el.innerHTML = `<input type="checkbox" id="${id}"> ${p.label}`;
       const input = el.querySelector('input');
       input.checked = !!values[p.key];
-      input.addEventListener('change', () => { values[p.key] = input.checked; buildParamUI(); changed(); });
+      input.addEventListener('change', () => { values[p.key] = input.checked; rebuild(); changed(); });
     } else if (p.type === 'select') {
       el = document.createElement('div');
       el.className = 'row';
@@ -468,7 +518,7 @@ function renderParams(host, defs, values, env) {
         p.options.map(([v, l]) => `<option value="${v}">${l}</option>`).join('') + '</select>';
       const input = el.querySelector('select');
       input.value = values[p.key];
-      input.addEventListener('change', () => { values[p.key] = input.value; buildParamUI(); changed(); });
+      input.addEventListener('change', () => { values[p.key] = input.value; rebuild(); changed(); });
     } else {
       el = document.createElement('div');
       el.className = 'row';
@@ -484,6 +534,152 @@ function renderParams(host, defs, values, env) {
     if (p.hint) el.title = p.hint;
     host.appendChild(el);
   }
+}
+
+// --------------------------------------------------------- subject region
+// The mask is painted in the Regions view (the image, the subject tinted) and
+// starts from Suggest the first time it is used on an image. Ticking it off
+// keeps the mask, so ticking it back on brings the same region back.
+
+/** The subject layout's select ("same as the Layout" first) and its settings. */
+function buildRegionParamUI() {
+  const r = state.regions, sel = $('regMethod');
+  const same = byId(state.methodId);
+  sel.innerHTML = `<option value="">Same as the Layout (${same.label})</option>` +
+    METHODS.filter((m) => m.id !== state.methodId).map((m) => `<option value="${m.id}">${m.label}</option>`).join('');
+  const own = r.subjectMethod && r.subjectMethod !== state.methodId ? r.subjectMethod : '';
+  sel.value = own;
+  if (!own) { $('regMethodBlurb').textContent = 'The subject is laid like the rest; only its colors come first.'; $('regParams').innerHTML = ''; return; }
+  const m = byId(own);
+  $('regMethodBlurb').textContent = `${m.blurb} The background keeps the Layout's method; where the two meet, the subject's tiles win.`;
+  const env = { shape: state.tileSet.shape, nSizes: sizesInUse(state.tileSet.types).length };
+  renderParams($('regParams'), m.params, r.params[m.id], env, buildRegionParamUI, 'rparam');
+}
+
+/** A mask for this image: the suggestion, unless one of the right size is already there. */
+function ensureMask() {
+  const r = state.regions;
+  if (!state.rgba) return;
+  const fresh = createMask(state.rgba.width, state.rgba.height);
+  if (r.mask && r.mask.w === fresh.w && r.mask.h === fresh.h) return;
+  r.mask = suggestRegion();
+  refreshMaskCanvas();
+}
+
+const suggestRegion = () => suggestMask(applyTone(state.rgba, num('gamma'), num('brightness'), num('saturation')));
+
+/** The mask as a canvas: the subject tinted, the rest clear. */
+function refreshMaskCanvas() {
+  const m = state.regions.mask;
+  if (!m) { state.maskCanvas = null; return; }
+  const c = state.maskCanvas && state.maskCanvas.width === m.w && state.maskCanvas.height === m.h ? state.maskCanvas : document.createElement('canvas');
+  c.width = m.w; c.height = m.h;
+  const img = new ImageData(m.w, m.h);
+  for (let i = 0; i < m.data.length; i++) {
+    if (!m.data[i]) continue;
+    img.data[4 * i] = 255; img.data[4 * i + 1] = 61; img.data[4 * i + 2] = 245; img.data[4 * i + 3] = 115;
+  }
+  c.getContext('2d').putImageData(img, 0, 0);
+  state.maskCanvas = c;
+}
+
+function showRegions() {
+  const r = state.regions;
+  $('regOn').checked = r.on;
+  $('regBody').hidden = !r.on;
+  // the Regions view only while there is a region to paint
+  document.querySelector('#viewSeg [data-view=regions]').hidden = !r.on;
+  if (!r.on && state.view === 'regions') setView('mosaic');
+  for (const b of document.querySelectorAll('#regMode button')) b.setAttribute('aria-pressed', String(+b.dataset.paint === r.paint));
+  $('regBrush').value = r.brush;
+  $('regBrushVal').textContent = `${L(r.brush)} ${unitLabel()}`;
+  $('regPriority').value = r.priority;
+  $('regPriorityVal').textContent = `×${r.priority}`;
+  updateRegionNote();
+  buildRegionParamUI();
+}
+
+function updateRegionNote() {
+  const r = state.regions;
+  const share = maskShare(r.mask);
+  $('regNote').textContent = !r.mask ? '' : share
+    ? `The subject is ${(100 * share).toFixed(0)}% of the image. Paint or erase it in the Regions view.`
+    : 'The subject is empty: paint it in the Regions view, or Suggest.';
+}
+
+function setView(v) {
+  state.view = v;
+  for (const o of document.querySelectorAll('#viewSeg button')) o.setAttribute('aria-pressed', String(o.dataset.view === v));
+  paint();
+}
+
+function bindRegions() {
+  const r = state.regions;
+  $('regOn').addEventListener('change', () => {
+    r.on = $('regOn').checked;
+    if (r.on) { ensureMask(); setView('regions'); }
+    else if (state.view === 'regions') setView('mosaic');
+    showRegions();
+    changed();
+  });
+  for (const b of document.querySelectorAll('#regMode button')) {
+    b.addEventListener('click', () => { r.paint = +b.dataset.paint; showRegions(); });
+  }
+  $('regBrush').addEventListener('input', () => { r.brush = parseFloat($('regBrush').value); $('regBrushVal').textContent = `${L(r.brush)} ${unitLabel()}`; save(); });
+  $('regPriority').addEventListener('input', () => { r.priority = parseInt($('regPriority').value, 10); $('regPriorityVal').textContent = `×${r.priority}`; changed(); });
+  $('regMethod').addEventListener('change', () => { r.subjectMethod = $('regMethod').value; buildRegionParamUI(); changed(); });
+  $('regSuggest').addEventListener('click', () => {
+    if (!state.rgba) return;
+    r.mask = suggestRegion();
+    refreshMaskCanvas();
+    updateRegionNote();
+    setView('regions');
+    changed();
+  });
+  $('regClear').addEventListener('click', () => {
+    if (!r.mask) return;
+    r.mask.data.fill(0);
+    refreshMaskCanvas();
+    updateRegionNote();
+    setView('regions');
+    changed();
+  });
+  $('regView').addEventListener('click', () => setView('regions'));
+
+  // painting: pointer strokes on the Regions view, in the plan's mm
+  const canvas = $('view');
+  let stroke = null;
+  const at = (e) => {
+    const plan = state.plan, rc = canvas.getBoundingClientRect();
+    return [((e.clientX - rc.left) / rc.width) * plan.piece.W, ((e.clientY - rc.top) / rc.height) * plan.piece.H];
+  };
+  const dab = (pts) => {
+    paintStroke(r.mask, state.plan.imageRect, pts, r.brush / 2, r.paint);
+    refreshMaskCanvas();
+  };
+  canvas.addEventListener('pointerdown', (e) => {
+    if (state.view !== 'regions' || !state.plan || !r.on || !r.mask || e.button !== 0) return;
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* a pointer already gone: the stroke still works */ }
+    stroke = at(e);
+    dab(stroke);
+    paint();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (state.view !== 'regions' || !state.plan) return;
+    const p = at(e);
+    state.brushAt = p;
+    if (stroke) { dab([stroke[0], stroke[1], p[0], p[1]]); stroke = p; }
+    paint();
+  });
+  const end = () => {
+    if (!stroke) return;
+    stroke = null;
+    updateRegionNote();
+    changed();
+  };
+  canvas.addEventListener('pointerup', end);
+  canvas.addEventListener('pointercancel', end);
+  canvas.addEventListener('pointerleave', () => { if (state.view === 'regions') { state.brushAt = null; paint(); } });
 }
 
 // ------------------------------------------------------------------- paint
@@ -653,13 +849,94 @@ const HINTS = {
 function paint() {
   const plan = state.plan;
   if (!plan) return;
+  $('distControls').hidden = state.view !== 'distance';
+  if (state.view === 'distance') { paintDistance(plan); return; }
   const canvas = $('view');
   const { k } = sizeCanvas(plan);
   const ctx = canvas.getContext('2d');
   ctx.setTransform(k, 0, 0, k, 0, 0);
+  if (state.view === 'regions') { drawRegions(ctx, plan, k); return; }
   const msg = drawPlan(ctx, plan, state.view, k);
   if ($('showSections').checked && plan.sections.length > 1) drawSections(ctx, plan, k);
   $('hint').textContent = msg || HINTS[state.view] || '';
+}
+
+/** The Regions view: the image, the subject tinted over it, and the brush. */
+function drawRegions(ctx, plan, pxPerMm) {
+  const r = state.regions;
+  drawPlan(ctx, plan, 'source', pxPerMm);
+  const R = plan.imageRect;
+  if (r.on && state.maskCanvas) {
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, 0, plan.piece.W, plan.piece.H); ctx.clip();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(state.maskCanvas, R.x, R.y, R.w, R.h);
+    ctx.restore();
+  }
+  if (r.on && state.brushAt) {
+    ctx.save();
+    ctx.lineWidth = 1.5 / pxPerMm;
+    ctx.strokeStyle = r.paint ? '#ff3df5' : '#ffffff';
+    ctx.setLineDash(r.paint ? [] : [4 / pxPerMm, 3 / pxPerMm]);
+    ctx.beginPath();
+    ctx.arc(state.brushAt[0], state.brushAt[1], r.brush / 2, 0, 2 * Math.PI);
+    ctx.stroke();
+    ctx.restore();
+  }
+  $('hint').textContent = !r.on ? 'tick Use a subject region (Subject region section) to paint one'
+    : `${r.paint ? 'paint' : 'erase'} with the mouse (brush ${L(r.brush)} ${unitLabel()}); magenta = the subject`;
+}
+
+/**
+ * The Distance view (core/distance.js): the mosaic at the size it subtends from
+ * D meters, averaged into CSS pixels in linear light, beside the image shrunk
+ * the same way, with the mean ΔE between them as seen from there.
+ */
+function paintDistance(plan) {
+  const D = num('distM');
+  $('distVal').textContent = `${D} m`;
+  const { W, H } = plan.piece;
+  const tw = Math.max(8, Math.min(3000, Math.round(apparentPx(W, D))));
+  const th = Math.max(8, Math.round((tw * H) / W));
+  // render at about 4 samples per target pixel, then average them down
+  const k = Math.min(8, (4 * tw) / W, Math.sqrt(12e6 / (W * H)));
+  const hw = Math.max(1, Math.round(W * k)), hh = Math.max(1, Math.round(H * k));
+  const render = (view) => {
+    const c = document.createElement('canvas');
+    c.width = hw; c.height = hh;
+    const g = c.getContext('2d');
+    g.setTransform(k, 0, 0, k, 0, 0);
+    drawPlan(g, plan, view, k);
+    return shrinkLinear(g.getImageData(0, 0, hw, hh).data, hw, hh, tw, th);
+  };
+  const mosaic = render('mosaic');
+  const compare = $('distCompare').checked;
+  const image = render('source');
+  const gap = compare ? 16 : 0;
+  const canvas = $('view');
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round((compare ? 2 * tw + gap : tw) * dpr);
+  canvas.height = Math.round(th * dpr);
+  canvas.style.width = `${compare ? 2 * tw + gap : tw}px`;
+  canvas.style.height = `${th}px`;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#1d1f26';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingEnabled = true;
+  const put = (px, x) => {
+    const c = document.createElement('canvas');
+    c.width = tw; c.height = th;
+    c.getContext('2d').putImageData(new ImageData(px, tw, th), 0, 0);
+    ctx.drawImage(c, 0, 0, tw, th, x * dpr, 0, tw * dpr, th * dpr);
+  };
+  put(mosaic, 0);
+  if (compare) put(image, tw + gap);
+  let smallest = Infinity;
+  for (const t of plan.tiles) smallest = Math.min(smallest, t.size);
+  const merge = mergeDistance(smallest + plan.grout.width);
+  $('hint').textContent = `as seen from ${D} m, if you sit ${SCREEN_M} m from a 96 dpi screen${compare ? ' (the image on the right)' : ''}: ` +
+    `ΔE ${meanDeltaE(mosaic, image).toFixed(1)} pixel for pixel; ` +
+    (D < merge ? `the tiles still show as tiles (they merge into color from about ${Math.round(merge)} m)` : 'the tiles have merged into color');
 }
 
 // --------------------------------------------------------------- hover
@@ -696,7 +973,8 @@ function bindHover() {
   const canvas = $('view');
   canvas.addEventListener('mousemove', (e) => {
     const plan = state.plan;
-    if (!plan) return;
+    // the distance view is not drawn to the piece's scale; the regions view's hint is the brush's
+    if (!plan || state.view === 'distance' || state.view === 'regions') return;
     const r = canvas.getBoundingClientRect();
     const x = ((e.clientX - r.left) / r.width) * plan.piece.W, y = ((e.clientY - r.top) / r.height) * plan.piece.H;
     const n = tileAt(x, y);
@@ -705,7 +983,7 @@ function bindHover() {
     $('hint').textContent = `#${ty ? ty.num : '?'} ${ty ? ty.name : ''} · ${L(t.size)} ${unitLabel()} · section ${plan.sections[t.sec].label}` +
       ` · ΔE ${t.dE.toFixed(1)} · image ${t.target}${t.over ? ' · beyond stock' : ''}`;
   });
-  canvas.addEventListener('mouseleave', () => { $('hint').textContent = HINTS[state.view] || ''; });
+  canvas.addEventListener('mouseleave', () => { if (state.view !== 'regions') $('hint').textContent = HINTS[state.view] || ''; });
 }
 
 // ------------------------------------------------------------------- stats
@@ -729,6 +1007,7 @@ function updateStats() {
   $('gapWrap').hidden = !st.gaps;
   if (st.gaps) setStat('statGaps', `${L(st.gaps.min, 2)} / ${L(st.gaps.median, 2)} / ${L(st.gaps.p90, 2)} ${unitLabel()}`);
   const notes = plan.notes.slice();
+  if (st.subjectTiles) notes.unshift(`subject ${st.subjectTiles.toLocaleString()} tiles at ×${state.regions.priority}`);
   notes.push(`margins ${L(st.margins.x)} × ${L(st.margins.y)} ${unitLabel()}`);
   $('methodNote').textContent = notes.join(' · ');
 }
@@ -855,9 +1134,15 @@ function loadImage(url, maxDim = 4000) {
   });
 }
 
-function setImage(rgba, name) {
+/** `mask`: the subject region drawn for this image (a project's); otherwise a new image starts without one. */
+function setImage(rgba, name, src, mask = null) {
   state.rgba = rgba;
   state.imageName = name;
+  state.imageSrc = src;
+  state.regions.mask = mask;
+  if (state.regions.on) ensureMask();
+  refreshMaskCanvas();
+  showRegions();
   updateToned();
   run();
 }
@@ -872,11 +1157,11 @@ function updateToned() {
   state.toned = c;
 }
 
-async function loadSample(kind) {
+async function loadSample(kind, mask = null) {
   if (kind === 'rhino') {
-    try { setImage(await loadImage('assets/rhino.jpg'), 'rhino'); return; } catch { kind = 'sphere'; }
+    try { setImage(await loadImage('assets/rhino.jpg'), 'rhino', { kind: 'sample', name: 'rhino' }, mask); return; } catch { kind = 'sphere'; }
   }
-  setImage(generateSample(kind).color, kind);
+  setImage(generateSample(kind).color, kind, { kind: 'sample', name: kind }, mask);
 }
 
 function bindImage() {
@@ -902,10 +1187,126 @@ async function loadFile(f, maxDim) {
 
 async function openFile(f) {
   try {
-    setImage(await loadFile(f), f.name.replace(/\.[^.]+$/, '') || 'mosaic');
+    // the original bytes, kept for projects: a re-encode could shift tiles
+    const dataURL = await new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(r.result);
+      r.onerror = () => rej(new Error('could not read that file'));
+      r.readAsDataURL(f);
+    });
+    setImage(await loadImage(dataURL), f.name.replace(/\.[^.]+$/, '') || 'mosaic', { kind: 'file', name: f.name, dataURL });
   } catch (err) {
     setStatus(err.message, 'bad');
   }
+}
+
+// ----------------------------------------------------------------- projects
+const projectDefaults = () => ({
+  units: 'mm',
+  len: { widthMm: DEFAULTS.widthMm, heightMm: DEFAULTS.heightMm, grout: DEFAULTS.grout, edge: DEFAULTS.edge, sectionMm: DEFAULTS.sectionMm, thickness: DEFAULTS.thickness },
+  tone: { gamma: 1, brightness: 1, saturation: 1 },
+  grout: { color: DEFAULTS.groutColor, aware: true }, stock: 'optimal', overage: DEFAULTS.overage,
+});
+
+function collectProject() {
+  return {
+    image: state.imageSrc,
+    units: state.units,
+    len: { ...state.len },
+    tone: { gamma: num('gamma'), brightness: num('brightness'), saturation: num('saturation') },
+    grout: { color: $('groutColor').value, aware: $('groutAware').checked },
+    stock: $('stock').value,
+    overage: num('overage') || 0,
+    tileSet: state.tileSet,
+    methodId: state.methodId,
+    params: state.params,
+    regions: {
+      on: state.regions.on, priority: state.regions.priority, subjectMethod: state.regions.subjectMethod,
+      subjectParams: state.regions.params, mask: state.regions.mask ? encodeMask(state.regions.mask) : null,
+    },
+  };
+}
+
+/** Every control from a project-shaped object (no image): opening a project, and Reset. */
+function applySettings(p) {
+  state.units = p.units;
+  state.len = { ...p.len };
+  showLengths();
+  for (const k of ['gamma', 'brightness', 'saturation']) {
+    $(k).value = p.tone[k];
+    $(`${k}Val`).textContent = Number(p.tone[k]).toFixed(2);
+  }
+  $('groutColor').value = p.grout.color;
+  $('groutHex').textContent = p.grout.color;
+  $('groutAware').checked = p.grout.aware;
+  $('stock').value = p.stock;
+  $('overage').value = p.overage;
+  if (p.tileSet) state.tileSet = p.tileSet;
+  renderTypes();
+  for (const m of METHODS) state.params[m.id] = { ...defaultsFor(m), ...(p.params[m.id] || {}) };
+  state.methodId = p.methodId;
+  $('method').value = p.methodId;
+  const pr = p.regions || NO_REGIONS(), reg = state.regions;
+  reg.on = pr.on;
+  reg.priority = pr.priority;
+  reg.subjectMethod = pr.subjectMethod;
+  for (const m of METHODS) reg.params[m.id] = { ...defaultsFor(m), ...(pr.subjectParams[m.id] || {}) };
+  buildParamUI();
+  save();
+}
+
+async function applyProject(p, problems) {
+  applySettings(p);
+  const pr = p.regions || NO_REGIONS(), reg = state.regions;
+  const note = problems.length ? ` (with problems: ${problems.join('; ')})` : '';
+  if (!p.image) { reg.mask = null; showRegions(); updateToned(); run(); setStatus(`project opened without an image${note}`, 'warn'); return; }
+  if (p.image.kind === 'sample') await loadSample(p.image.name, pr.mask);
+  else setImage(await loadImage(p.image.dataURL), p.image.name.replace(/\.[^.]+$/, '') || 'mosaic', p.image, pr.mask);
+  // a mask drawn at another size cannot be this image's: ensureMask replaced it
+  if (pr.mask && reg.mask !== pr.mask) problems.push('the subject region does not fit this image, so it was suggested afresh');
+  const note2 = problems.length ? ` (with problems: ${problems.join('; ')})` : '';
+  if (note2) setStatus(`project opened${note2}`, 'warn');
+}
+
+/** Every control back to its default; the image stays. */
+function resetControls() {
+  if (!window.confirm('Reset every control to its default?\n\nThe image stays. The tile set, layout settings and subject region go back to the defaults too: save a project or the tile set first to keep them.')) return;
+  applySettings({ ...projectDefaults(), tileSet: defaultTileSet(), methodId: METHODS[0].id, params: {}, regions: NO_REGIONS() });
+  const reg = state.regions;
+  reg.mask = null;
+  reg.paint = 1;
+  reg.brush = 30;
+  refreshMaskCanvas();
+  showRegions();
+  // the view bar too
+  $('distM').value = 3;
+  $('distCompare').checked = true;
+  $('showSections').checked = false;
+  $('zoom').value = '1';
+  setView('mosaic');
+  updateToned();
+  run();
+  setStatus('every control reset to its default');
+}
+
+function bindProjects() {
+  $('resetAll').addEventListener('click', resetControls);
+  $('saveProject').addEventListener('click', () => {
+    if (!state.imageSrc) return;
+    downloadFile(projectJSON(collectProject()), `${state.imageName}.p2m.json`, 'application/json');
+  });
+  $('openProject').addEventListener('click', () => $('projectFile').click());
+  $('projectFile').addEventListener('change', async () => {
+    const f = $('projectFile').files[0];
+    $('projectFile').value = '';
+    if (!f) return;
+    try {
+      const { project, problems } = parseProject(await f.text(), { methods: METHODS.map((m) => m.id), defaults: projectDefaults() });
+      await applyProject(project, problems);
+    } catch (err) {
+      setStatus(`could not open the project: ${err.message}`, 'bad');
+    }
+  });
 }
 
 // ------------------------------------------------------------------- misc
@@ -927,14 +1328,11 @@ function bindRange(id, fmt) {
 }
 
 function bindViews() {
-  for (const b of document.querySelectorAll('#viewSeg button')) {
-    b.addEventListener('click', () => {
-      state.view = b.dataset.view;
-      for (const o of document.querySelectorAll('#viewSeg button')) o.setAttribute('aria-pressed', String(o === b));
-      paint();
-    });
-  }
+  for (const b of document.querySelectorAll('#viewSeg button')) b.addEventListener('click', () => setView(b.dataset.view));
   $('showSections').addEventListener('change', paint);
+  let distTimer = null;
+  $('distM').addEventListener('input', () => { $('distVal').textContent = `${num('distM')} m`; clearTimeout(distTimer); distTimer = setTimeout(paint, 80); });
+  $('distCompare').addEventListener('change', paint);
   $('zoom').addEventListener('change', paint);
   let resizeTimer = null;
   window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(paint, 120); });
@@ -948,6 +1346,8 @@ function init() {
   bindTileSet();
   bindPhoto();
   bindPalette();
+  bindProjects();
+  bindRegions();
   buildMethodSelect();
   buildParamUI();
   bindViews();
@@ -959,6 +1359,7 @@ function init() {
   showGrout();
   $('groutColor').addEventListener('input', () => { showGrout(); changed(); });
   $('groutAware').addEventListener('change', changed);
+  showRegions();
   loadSample('sphere');
 }
 
