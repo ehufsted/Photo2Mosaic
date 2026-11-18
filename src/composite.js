@@ -2,7 +2,8 @@
 // another (docs/regions-plan.md). Beside pipeline.js because it uses methods/.
 //
 //   1. Both methods lay the whole piece. The subject method's tiles whose
-//      centres fall in the subject are kept, and the background's that reach
+//      centres fall in the subject are kept (a cut tile by the centre of the
+//      whole, so its halves go together), and the background's that reach
 //      outside it (centre or any corner): a background tile straddling the line
 //      stays unless it clashes. Keeping only background tiles whose centres were
 //      out gave up half a pitch on each side, a band of bare grout round the
@@ -23,7 +24,19 @@ export function compositeLayout(ctx, bg, subj, subjParams, inSubj) {
   const { s, W, H, shape, sizes } = ctx;
   const B = bg.layout(ctx);
   const S = subj.layout({ ...ctx, params: subjParams });
-  const keepS = S.tiles.filter((t) => inSubj(t.cx, t.cy));
+  // a cut tile is judged by the centre of the whole tile, so its halves go together
+  const groups = new Map();
+  for (const t of S.tiles) {
+    if (t.parent === undefined) continue;
+    const c = groups.get(t.parent) || { x: 0, y: 0, n: 0 };
+    c.x += t.cx; c.y += t.cy; c.n++;
+    groups.set(t.parent, c);
+  }
+  const keepS = S.tiles.filter((t) => {
+    if (t.parent === undefined) return inSubj(t.cx, t.cy);
+    const c = groups.get(t.parent);
+    return inSubj(c.x / c.n, c.y / c.n);
+  });
   if (!keepS.length) return { ...B, notes: B.notes.concat(['the subject region holds no tile of its method, so the background method lays everything']) };
 
   const g = s.grout;
@@ -59,6 +72,9 @@ export function compositeLayout(ctx, bg, subj, subjParams, inSubj) {
   for (const t of B.tiles) if (t.parent !== undefined) whole.set(t.parent, (whole.get(t.parent) || 0) + 1);
   keepB = keepB.filter((t) => t.parent === undefined || kept.get(t.parent) === whole.get(t.parent));
   const dropped = B.tiles.filter(reachesOut).length - keepB.length;
+  // both methods number their cut tiles from 0: move the background's past the subject's
+  const shift = groups.size ? Math.max(...groups.keys()) + 1 : 0;
+  if (shift) keepB = keepB.map((t) => (t.parent === undefined ? t : { ...t, parent: t.parent + shift }));
 
   const halves = shape === 'square' && !!(subjParams.halves || ctx.params.halves);
   const lay = tilesFromCourses({
