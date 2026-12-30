@@ -18,11 +18,32 @@ methods/   one module per layout (lattice, mixed, andamento, flowLines);
 pipeline.js  the whole chain; imports methods/ and core/
 composite.js two methods in one piece (the subject region's and the
            background's); beside pipeline.js because it uses methods/
-worker.js  wraps pipeline.js
-app.js     UI; the only DOM user (plus svg.downloadFile)
+worker.js  wraps pipeline.js; keeps the image and the pipeline's cache
+app.js     UI start-up; the UI itself is app/ (state.js: the shared state
+           and helpers; compute.js: the worker round trip; view.js: the
+           preview; one module per panel or dialog besides). The only DOM
+           users (plus svg.downloadFile)
 ```
 
 Dependencies run downward only. Nothing under `core/` imports `methods/`.
+The app/ modules import one another freely (the imports are cycles, which ES
+modules allow); nothing in them runs at import time but declarations, so
+app.js's init() is the first code to call across them.
+
+## The worker and its cache
+
+The worker is sent each image once and keeps it; runs name it by id. Its
+cache (pipeline.js, prepareLayout) holds the last toned image, sampler and
+layout with what each was made from, so a run that changes only colors
+(grout or tile colors, stock, overage, Dither) reuses the layout and matches
+colors again: on a 4000 × 3000 image at 1200 mm in 8 mm tiles, a grout color
+took Andamento 1.5 s and now takes 0.1 s. A method whose LAYOUT reads colors
+says so (`usesColors`: Mixed sizes, cut tiles, color-region guides), and then
+colors are part of its layout's key. A cached plan is the plan made from
+scratch, for every method (tested). Each uncached step reports its stage as it
+starts; a run sent while the worker is in one (nothing can interrupt it)
+terminates the worker, and a run sent at any other time replaces the job in
+the worker, between its layout and its colors, keeping the cache.
 
 ## The plan model
 
@@ -273,6 +294,10 @@ one column or row of each other: 13 + 13 + 5 rows became 11 + 10 + 10). Mixed
 sizes never merges across a seam.
 
 ## Templates and printing
+
+Several sections' SVGs download as one ZIP (core/zip.js, stored, not
+compressed: a few hundred kB of SVG does not need it, and stored entries are
+easy to check). Browsers block or ask about a burst of separate downloads.
 
 The template frame is the section's tiles' box grown by half a grout: on an aligned
 grid that is the seam, so neighbouring templates' registration crosses coincide.

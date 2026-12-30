@@ -27,7 +27,9 @@ import * as flowReport from './report.flowPacking.js';
 import * as sections from './core.sections.js';
 import * as bom from './core.bom.js';
 import * as svg from './core.svg.js';
+import * as zip from './core.zip.js';
 import * as pipeline from './pipeline.js';
+import * as pipelineCache from './pipeline.cache.js';
 
 export const SECTIONS = [
   ['core.geom', geom],
@@ -55,7 +57,9 @@ export const SECTIONS = [
   ['core.sections', sections],
   ['core.bom', bom],
   ['core.svg', svg],
+  ['core.zip', zip],
   ['pipeline', pipeline],
+  ['pipeline.cache', pipelineCache],
 ];
 
 /** Headless: run every section (or those named) synchronously. */
