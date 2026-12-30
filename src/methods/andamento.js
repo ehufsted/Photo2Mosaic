@@ -57,6 +57,8 @@ export default {
     { key: 'outline', label: 'Outline courses', type: 'range', min: 1, max: 6, step: 1, def: 2, when: (p) => p.background === 'rows', hint: 'courses round each outline before the rows start' },
     LEAST_GAP, FILL, HALVES, DIAG_HALVES, { ...DITHER, def: 0.3 },
   ],
+  // color-region guides are the boundaries between areas of different tile colors
+  usesColors: (p) => p.guide === 'regions',
   layout(ctx) {
     const { s, params, W, H, shape, sizes, sampler } = ctx;
     if (shape !== 'square' && shape !== 'circle') throw new Error(`Andamento lays squares and circles; ${shape}s do not run in courses`);

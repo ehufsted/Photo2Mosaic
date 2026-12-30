@@ -47,6 +47,8 @@ export default {
   label: 'Regular lattice',
   blurb: 'One tile size on the shape\'s own lattice, every grout line the same width. Colors are matched per tile; dither spreads the error to neighbours, so a small palette reads as more colors from a distance.',
   params: [BOND, CUT, CUT_COST, BORDER, DITHER],
+  // cut tiles choose where to split by the nearest colors (core/cuts.js)
+  usesColors: (p, shape) => !!p.cuts && shape === 'square',
   layout(ctx) {
     const { s, params, W, H, shape, sizes } = ctx;
     const size = sizes[0];

@@ -2,6 +2,7 @@
 //
 //   id, label, blurb, params,
 //   layout(ctx) -> {tiles, nbrs, order, sections, notes}
+//   usesColors?(params, shape) -> whether the layout reads tile colors (below)
 //
 // ctx: {s (settings, mm), params, W, H (piece, mm), shape, sizes (ascending mm,
 //       the sizes in use), sampler (core/sample.js; methods that need the image
@@ -40,3 +41,11 @@ export function defaultsFor(method) {
 }
 
 export const paramVisible = (p, params, env = {}) => !p.when || p.when(params, env);
+
+/**
+ * Whether a method's LAYOUT (not just its colors) reads the tile and grout
+ * colors with these params: the pipeline then lays it again when a color
+ * changes, and otherwise keeps the layout. A method that reads them must say so
+ * with `usesColors(params, shape)`; without one, it is taken not to.
+ */
+export const usesColors = (method, params, shape) => !!(method.usesColors && method.usesColors(params || {}, shape));

@@ -70,6 +70,8 @@ export default {
     },
     CUT, CUT_COST, BORDER, DITHER,
   ],
+  // a large tile goes only where a large color matches (and within its stock)
+  usesColors: () => true,
   layout(ctx) {
     const { s, params, W, H, shape, sizes, sampler } = ctx;
     const g = s.grout;

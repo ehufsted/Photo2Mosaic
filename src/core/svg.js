@@ -149,9 +149,9 @@ export function pieceSVG(plan, opts = {}) {
   return { text: parts.join('\n') };
 }
 
-/** Trigger a download of any text. The only DOM-touching function in core/. */
-export function downloadFile(text, filename, type) {
-  const blob = new Blob([text], { type });
+/** Trigger a download of text or bytes (a Uint8Array). The only DOM-touching function in core/. */
+export function downloadFile(content, filename, type) {
+  const blob = new Blob([content], { type });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

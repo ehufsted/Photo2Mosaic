@@ -18,9 +18,9 @@ templates to lay it on.
   (within 0.5 ΔE), the one closest to the tiles, so the grid of joints shows
   least; *Greys only* keeps to neutral grouts. The dialog compares it with your
   current grout, and *Use these colors* sets both.
-- **Untrimmed:** no tile is ever cut. Tiles sit on the shape's own lattice with one
-  grout width between neighbours, and any that would cross the edge gap are left
-  out.
+- **Untrimmed by default:** no tile is cut unless you ask for halves (*Cut
+  tiles*, below). Tiles sit on the shape's own lattice with one grout width
+  between neighbours, and any that would cross the edge gap are left out.
 - **Grout counts:** from a distance the eye mixes each tile with the grout around
   it, so colors are matched on that mix, not on the tile alone. The app tells you
   when the grout puts part of the image out of reach (a black area over light
@@ -123,8 +123,9 @@ restores them and rebuilds the same plan.
 
 Mark the part of the image that matters most (*Use a subject region*). It
 starts from a suggestion, the image's most detailed area, which you correct
-with the Paint and Erase brush in the Regions view; *Suggest* starts over and
-*Clear* empties it. The region is held in image pixels, so it stays on the
+with the Paint and Erase brush in the Regions view (a finger works too);
+*Suggest* starts over and *Clear* empties it. *Undo* (or Ctrl+Z in the Regions
+view) takes back the last 20 strokes, Suggests and Clears. The region is held in image pixels, so it stays on the
 subject when you resize or recrop the piece.
 
 - **Subject priority** (×1-×5): a color miss in the subject costs that many
@@ -140,10 +141,10 @@ subject when you resize or recrop the piece.
 | Button | What |
 | --- | --- |
 | Print / PDF… | Summary, BOM and build order; optional number map per section; 1:1 templates split across pages (they overlap 10 mm). Print at 100%: every template has a 50 mm bar to check the scale. |
-| Section SVGs | One true-size template per section: outlines, numbers, registration crosses. |
+| Section SVGs | One true-size template per section: outlines, numbers, registration crosses. Several sections come as one ZIP. |
 | Piece SVG | The whole piece in color at true size. |
 | BOM CSV | Counts per type: placed, with overage, stock, to buy. |
-| Plan JSON | Every tile's position, shape and type, for other tools. |
+| Plan JSON | Every tile's position, shape and type, for other tools (`format`, `version` 1). |
 | PNG | The current view. |
 
 ## Verify
@@ -156,6 +157,17 @@ runs the harness (`verify.html`) in headless Chrome or Edge and prints every che
 `-Only core.lattice,pipeline` runs a subset. Or open
 <http://localhost:8080/verify.html>. With node or deno available, `node run-tests.mjs`
 does the same.
+
+```
+powershell -ExecutionPolicy Bypass -File run-ui-tests.ps1
+```
+
+drives the app itself (with its worker) in headless Chrome: every method and
+view, the region brush and Undo, the downloads, a project round trip, Reset,
+and the timings of a large job (`tests/ui.js`).
+
+`build-zip.ps1` rebuilds `photo2mosaic.zip` (the app as one download) from the
+last commit.
 
 The structure (layers, the method registry, the DOM-free harness) follows
 HalftoneCuttable; `docs/architecture.md` has the invariants.
